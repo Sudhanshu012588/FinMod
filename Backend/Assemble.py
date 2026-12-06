@@ -6,14 +6,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
 
-from Loading.Loads import LoadConditions
-from Meshing.TwoDimensionObj import (
+from FinModEngine.Loading.Loads import LoadConditions
+from FinModEngine.Meshing.TwoDimensionObj import (
     Geometry,
     PlanarMesher,
     TriangleElement,
     clamp01,
 )
-from Supports.Supports import (
+from FinModEngine.Supports.Supports import (
     DOF,
     BoundaryConditions,
     SupportType,
