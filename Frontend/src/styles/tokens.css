@@ -1,24 +1,27 @@
 :root {
+  /* CipherLabs Editorial Light & Architectural Dark Palette */
   --bg-primary: #ffffff;
-  --bg-secondary: #f5f5f7;
-  --bg-obsidian: #0a0a0c;
-  --bg-card-dark: #141417;
-  --glass-light: rgba(255, 255, 255, 0.82);
-  --glass-dark: rgba(18, 18, 22, 0.78);
+  --bg-secondary: #f4f4f5;
+  --bg-obsidian: #0c0d0f;
+  --bg-card-dark: #151619;
+  --glass-light: rgba(255, 255, 255, 0.86);
+  --glass-dark: rgba(18, 19, 23, 0.84);
 
-  --font-display: 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-body: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: 'IBM Plex Mono', monospace;
+  /* Industrial Engineering Typography */
+  --font-display: 'Archivo', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
 
-  --text-primary: #1d1d1f;
-  --text-secondary: #6e6e73;
-  --text-inverse: #f5f5f7;
-  --text-inverse-muted: #98989d;
+  --text-primary: #111214;
+  --text-secondary: #5a5d65;
+  --text-inverse: #f4f4f5;
+  --text-inverse-muted: #8e929b;
 
-  --accent-blue: #0071e3;
-  --accent-blue-hover: #0077ed;
-  --border-subtle: rgba(0, 0, 0, 0.08);
-  --border-dark: rgba(255, 255, 255, 0.14);
+  /* Precision Technical Accents */
+  --accent-blue: #0066cc;
+  --accent-blue-hover: #0052a3;
+  --border-subtle: rgba(17, 18, 20, 0.1);
+  --border-dark: rgba(255, 255, 255, 0.12);
 
   --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-curtain: cubic-bezier(0.76, 0, 0.24, 1);
