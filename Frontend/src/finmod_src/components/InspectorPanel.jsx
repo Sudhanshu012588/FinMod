@@ -60,26 +60,35 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
         ...prev.loads,
         nodal_loads: [
           ...prev.loads.nodal_loads,
-          { id: prev.loads.nodal_loads.length + 1, node_id: 1, fx: 0.0, fy: -500.0 },
+          { id: prev.loads.nodal_loads.length + 1, node_id: 0, fx: 0.0, fy: -500.0 },
         ],
       },
     }));
   };
 
-  const addPressureLoad = () => {
+  const updateNodalLoad = (id, field, val) => {
     setProject((prev) => ({
       ...prev,
       loads: {
         ...prev.loads,
-        pressure_loads: [
-          ...prev.loads.pressure_loads,
-          {
-            id: prev.loads.pressure_loads.length + 1,
-            selection: { start: [0.0, 0.0], end: [1.0, 0.0], tolerance: 1e-7 },
-            pressure: -1000.0,
-            units: 'Pa',
-          },
-        ],
+        nodal_loads: prev.loads.nodal_loads.map((nl) =>
+          nl.id === id
+            ? {
+                ...nl,
+                [field]: field === 'node_id' ? parseInt(val, 10) || 0 : parseFloat(val) || 0,
+              }
+            : nl
+        ),
+      },
+    }));
+  };
+
+  const deleteNodalLoad = (id) => {
+    setProject((prev) => ({
+      ...prev,
+      loads: {
+        ...prev.loads,
+        nodal_loads: prev.loads.nodal_loads.filter((nl) => nl.id !== id),
       },
     }));
   };
@@ -101,6 +110,15 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
     }));
   };
 
+  const updateSupportType = (bcId, supportType) => {
+    setProject((prev) => ({
+      ...prev,
+      boundary_conditions: prev.boundary_conditions.map((b) =>
+        b.id === bcId ? { ...b, support_type: supportType } : b
+      ),
+    }));
+  };
+
   const toggleExportFormat = (fmt) => {
     setProject((prev) => {
       const exists = prev.export.format.includes(fmt);
@@ -113,6 +131,11 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
       };
     });
   };
+
+  const activeEndpoint =
+    !project.backendEndpoint || project.backendEndpoint.endsWith('/api/finmod/mesh')
+      ? 'http://127.0.0.1:8000/api/analysis/run'
+      : project.backendEndpoint;
 
   return (
     <aside
@@ -145,7 +168,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
           {activeTab.toUpperCase()} INSPECTOR
         </span>
         <span className="mono-tag" style={{ color: '#71717a', fontSize: '10px' }}>
-          BACKEND SCHEMA
+          STRICT SCHEMA
         </span>
       </div>
 
@@ -158,7 +181,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
             </div>
             {project.geometry.shapes.length === 0 ? (
               <div style={{ color: '#71717a', fontSize: '11.5px' }}>
-                No shapes drawn yet. Use Line, Polyline, Rectangle, Circle, or 3-Pt Arc on the canvas.
+                No shapes drawn yet. Draw a closed Rectangle or Polyline as the outer domain, plus optional interior Circles/Polylines as holes.
               </div>
             ) : (
               <div style={{ display: 'grid', gap: '6px' }}>
@@ -191,9 +214,9 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
 
           <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
-              <span>Nodes ({project.geometry.nodes.length})</span>
+              <span>Vertices ({project.geometry.nodes.length})</span>
             </div>
-            <div style={{ maxHeight: '220px', overflowY: 'auto', display: 'grid', gap: '4px' }}>
+            <div style={{ maxHeight: '160px', overflowY: 'auto', display: 'grid', gap: '4px' }}>
               {project.geometry.nodes.map((n) => (
                 <div
                   key={n.id}
@@ -208,7 +231,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
                     borderRadius: '3px',
                   }}
                 >
-                  <span>N{n.id}</span>
+                  <span>V{n.id}</span>
                   <span>
                     ({n.x.toFixed(3)}, {n.y.toFixed(3)})
                   </span>
@@ -219,11 +242,148 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
         </div>
       )}
 
+      {/* Material & Meshing Parameters (Visible on Geometry & Solver Tabs) */}
+      {(activeTab === 'geometry' || activeTab === 'solver') && (
+        <div style={cardStyle}>
+          <div style={sectionHeaderStyle}>
+            <span>Material &amp; Meshing</span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+            <label style={labelStyle}>
+              Young&apos;s E (Pa)
+              <input
+                type="number"
+                value={project.material?.young_modulus ?? 210000000000}
+                onChange={(e) =>
+                  setProject((prev) => ({
+                    ...prev,
+                    material: {
+                      ...prev.material,
+                      young_modulus: parseFloat(e.target.value) || 210000000000,
+                    },
+                  }))
+                }
+                style={inputStyle}
+              />
+            </label>
+            <label style={labelStyle}>
+              Poisson ν
+              <input
+                type="number"
+                step="0.01"
+                value={project.material?.poisson_ratio ?? 0.3}
+                onChange={(e) =>
+                  setProject((prev) => ({
+                    ...prev,
+                    material: {
+                      ...prev.material,
+                      poisson_ratio: parseFloat(e.target.value) || 0.3,
+                    },
+                  }))
+                }
+                style={inputStyle}
+              />
+            </label>
+            <label style={labelStyle}>
+              Density (kg/m³)
+              <input
+                type="number"
+                value={project.material?.density ?? 7850}
+                onChange={(e) =>
+                  setProject((prev) => ({
+                    ...prev,
+                    material: {
+                      ...prev.material,
+                      density: parseFloat(e.target.value) || 7850,
+                    },
+                  }))
+                }
+                style={inputStyle}
+              />
+            </label>
+            <label style={labelStyle}>
+              Thickness (m)
+              <input
+                type="number"
+                step="0.005"
+                value={project.material?.thickness ?? 0.01}
+                onChange={(e) =>
+                  setProject((prev) => ({
+                    ...prev,
+                    material: {
+                      ...prev.material,
+                      thickness: parseFloat(e.target.value) || 0.01,
+                    },
+                  }))
+                }
+                style={inputStyle}
+              />
+            </label>
+            <label style={labelStyle}>
+              Mesh Quality (0–1)
+              <input
+                type="number"
+                step="0.05"
+                min="0"
+                max="1"
+                value={project.meshing?.mesh_quality ?? 0.3}
+                onChange={(e) =>
+                  setProject((prev) => ({
+                    ...prev,
+                    meshing: {
+                      ...prev.meshing,
+                      mesh_quality: parseFloat(e.target.value) || 0.3,
+                    },
+                  }))
+                }
+                style={inputStyle}
+              />
+            </label>
+            <label style={labelStyle}>
+              Smoothing Iters
+              <input
+                type="number"
+                min="0"
+                value={project.meshing?.smoothing_iterations ?? 3}
+                onChange={(e) =>
+                  setProject((prev) => ({
+                    ...prev,
+                    meshing: {
+                      ...prev.meshing,
+                      smoothing_iterations: parseInt(e.target.value, 10) || 0,
+                    },
+                  }))
+                }
+                style={inputStyle}
+              />
+            </label>
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
+            <input
+              type="checkbox"
+              checked={project.meshing?.enable_edge_flipping ?? true}
+              onChange={(e) =>
+                setProject((prev) => ({
+                  ...prev,
+                  meshing: {
+                    ...prev.meshing,
+                    enable_edge_flipping: e.target.checked,
+                  },
+                }))
+              }
+            />
+            enable_edge_flipping
+          </label>
+        </div>
+      )}
+
       {/* 2. SUPPORTS TAB */}
       {activeTab === 'supports' && (
         <div style={{ display: 'grid', gap: '10px' }}>
           <div style={sectionHeaderStyle}>
-            <span>Boundary Conditions ({project.boundary_conditions.length})</span>
+            <span>Supports ({project.boundary_conditions.length})</span>
           </div>
 
           {project.boundary_conditions.length === 0 ? (
@@ -235,26 +395,36 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
               <div key={bc.id} style={cardStyle}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: '#c084fc' }}>
-                    BC #{bc.id} · {bc.support_type}
+                    BC #{bc.id} · {bc.type === 'point_support' ? 'node_support' : 'line_support'}
                   </span>
                   <button onClick={() => deleteSupport(bc.id)} style={{ color: '#71717a' }}>
                     <Trash2 size={13} />
                   </button>
                 </div>
 
+                <label style={labelStyle}>
+                  support_type
+                  <select
+                    value={bc.support_type || 'pinned'}
+                    onChange={(e) => updateSupportType(bc.id, e.target.value)}
+                    style={inputStyle}
+                  >
+                    <option value="fixed">fixed</option>
+                    <option value="pinned">pinned</option>
+                    <option value="roller_x">roller_x</option>
+                    <option value="roller_y">roller_y</option>
+                  </select>
+                </label>
+
                 {bc.type === 'point_support' ? (
                   <div style={monoDetailStyle}>
-                    location: [{bc.location[0]}, {bc.location[1]}]
-                    <br />
-                    prescribed: ux={bc.prescribed_displacement.ux}, uy={bc.prescribed_displacement.uy}
+                    start: ({bc.location[0]}, {bc.location[1]})
                   </div>
                 ) : (
                   <div style={monoDetailStyle}>
-                    start: [{bc.selection.start[0]}, {bc.selection.start[1]}]
+                    start: ({bc.selection.start[0]}, {bc.selection.start[1]})
                     <br />
-                    end: [{bc.selection.end[0]}, {bc.selection.end[1]}]
-                    <br />
-                    tolerance: {bc.selection.tolerance}
+                    end: ({bc.selection.end[0]}, {bc.selection.end[1]})
                   </div>
                 )}
               </div>
@@ -274,11 +444,11 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
             {project.loads.point_loads.map((pl) => (
               <div key={pl.id} style={{ display: 'grid', gap: '6px', marginBottom: '8px' }}>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: '#fbbf24' }}>
-                  PL #{pl.id} @ [{pl.location[0]}, {pl.location[1]}]
+                  PL #{pl.id} @ ({pl.location[0]}, {pl.location[1]})
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
                   <label style={labelStyle}>
-                    Fx (N)
+                    fx (N)
                     <input
                       type="number"
                       value={pl.force.fx}
@@ -287,7 +457,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
                     />
                   </label>
                   <label style={labelStyle}>
-                    Fy (N)
+                    fy (N)
                     <input
                       type="number"
                       value={pl.force.fy}
@@ -297,7 +467,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
                   </label>
                 </div>
                 <label style={labelStyle}>
-                  Max Snap Distance (m)
+                  maximum_snap_distance (m)
                   <input
                     type="number"
                     step="1e-6"
@@ -318,7 +488,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
             {project.loads.line_loads.map((ll) => (
               <div key={ll.id} style={{ display: 'grid', gap: '6px', marginBottom: '8px' }}>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: '#f87171' }}>
-                  LL #{ll.id} [{ll.selection.start.join(',')}] → [{ll.selection.end.join(',')}]
+                  LL #{ll.id} ({ll.selection.start.join(',')}) → ({ll.selection.end.join(',')})
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
                   <label style={labelStyle}>
@@ -340,16 +510,61 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
                     />
                   </label>
                 </div>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px' }}>
+              </div>
+            ))}
+          </div>
+
+          {/* Nodal Loads */}
+          <div style={cardStyle}>
+            <div style={sectionHeaderStyle}>
+              <span>Nodal Loads ({project.loads.nodal_loads.length})</span>
+              <button onClick={addNodalLoad} style={smallActionBtnStyle}>
+                <Plus size={12} /> Add
+              </button>
+            </div>
+            {project.loads.nodal_loads.map((nl) => (
+              <div
+                key={nl.id}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr 1fr auto',
+                  gap: '4px',
+                  alignItems: 'end',
+                }}
+              >
+                <label style={labelStyle}>
+                  node_id
                   <input
-                    type="checkbox"
-                    checked={ll.thickness_already_included}
-                    onChange={(e) =>
-                      updateLineLoad(ll.id, 'thickness_already_included', e.target.checked)
-                    }
+                    type="number"
+                    value={nl.node_id}
+                    onChange={(e) => updateNodalLoad(nl.id, 'node_id', e.target.value)}
+                    style={inputStyle}
                   />
-                  thickness_already_included
                 </label>
+                <label style={labelStyle}>
+                  fx
+                  <input
+                    type="number"
+                    value={nl.fx}
+                    onChange={(e) => updateNodalLoad(nl.id, 'fx', e.target.value)}
+                    style={inputStyle}
+                  />
+                </label>
+                <label style={labelStyle}>
+                  fy
+                  <input
+                    type="number"
+                    value={nl.fy}
+                    onChange={(e) => updateNodalLoad(nl.id, 'fy', e.target.value)}
+                    style={inputStyle}
+                  />
+                </label>
+                <button
+                  onClick={() => deleteNodalLoad(nl.id)}
+                  style={{ color: '#71717a', paddingBottom: '6px' }}
+                >
+                  <Trash2 size={13} />
+                </button>
               </div>
             ))}
           </div>
@@ -404,128 +619,49 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
               </label>
             </div>
           </div>
-
-          {/* Nodal & Pressure Loads */}
-          <div style={cardStyle}>
-            <div style={sectionHeaderStyle}>
-              <span>
-                Nodal ({project.loads.nodal_loads.length}) &amp; Pressure (
-                {project.loads.pressure_loads.length})
-              </span>
-            </div>
-            <div style={{ display: 'flex', gap: '6px' }}>
-              <button onClick={addNodalLoad} style={smallActionBtnStyle}>
-                <Plus size={12} /> Nodal Load
-              </button>
-              <button onClick={addPressureLoad} style={smallActionBtnStyle}>
-                <Plus size={12} /> Pressure Load
-              </button>
-            </div>
-          </div>
         </div>
       )}
 
       {/* 4. SOLVER TAB */}
       {activeTab === 'solver' && (
-        <div style={{ display: 'grid', gap: '10px' }}>
-          <div style={cardStyle}>
-            <div style={sectionHeaderStyle}>
-              <span>Solver Configuration</span>
-            </div>
-
-            <label style={labelStyle}>
-              Linear Solver
-              <select
-                value={project.solver.linear_solver}
-                onChange={(e) =>
-                  setProject((prev) => ({
-                    ...prev,
-                    solver: { ...prev.solver, linear_solver: e.target.value },
-                  }))
-                }
-                style={inputStyle}
-              >
-                <option value="direct">direct</option>
-                <option value="iterative">iterative</option>
-              </select>
-            </label>
-
-            <label style={labelStyle}>
-              Matrix Storage
-              <select
-                value={project.solver.matrix_storage}
-                onChange={(e) =>
-                  setProject((prev) => ({
-                    ...prev,
-                    solver: { ...prev.solver, matrix_storage: e.target.value },
-                  }))
-                }
-                style={inputStyle}
-              >
-                <option value="sparse">sparse</option>
-                <option value="dense">dense</option>
-              </select>
-            </label>
-
-            <label style={labelStyle}>
-              Relative Tolerance
-              <input
-                type="number"
-                step="1e-10"
-                value={project.solver.relative_tolerance}
-                onChange={(e) =>
-                  setProject((prev) => ({
-                    ...prev,
-                    solver: { ...prev.solver, relative_tolerance: parseFloat(e.target.value) || 0 },
-                  }))
-                }
-                style={inputStyle}
-              />
-            </label>
-
-            <label style={labelStyle}>
-              Absolute Tolerance
-              <input
-                type="number"
-                step="1e-12"
-                value={project.solver.absolute_tolerance}
-                onChange={(e) =>
-                  setProject((prev) => ({
-                    ...prev,
-                    solver: { ...prev.solver, absolute_tolerance: parseFloat(e.target.value) || 0 },
-                  }))
-                }
-                style={inputStyle}
-              />
-            </label>
-
-            <label style={labelStyle}>
-              Maximum Iterations
-              <input
-                type="number"
-                value={project.solver.maximum_iterations}
-                onChange={(e) =>
-                  setProject((prev) => ({
-                    ...prev,
-                    solver: {
-                      ...prev.solver,
-                      maximum_iterations: parseInt(e.target.value, 10) || 1000,
-                    },
-                  }))
-                }
-                style={inputStyle}
-              />
-            </label>
-
-            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
-              <input
-                type="checkbox"
-                checked={project.solver.apply_boundary_conditions}
-                onChange={() => toggleFlag('solver', 'apply_boundary_conditions')}
-              />
-              apply_boundary_conditions
-            </label>
+        <div style={cardStyle}>
+          <div style={sectionHeaderStyle}>
+            <span>Solver Preferences</span>
           </div>
+
+          <label style={labelStyle}>
+            Linear Solver
+            <select
+              value={project.solver.linear_solver}
+              onChange={(e) =>
+                setProject((prev) => ({
+                  ...prev,
+                  solver: { ...prev.solver, linear_solver: e.target.value },
+                }))
+              }
+              style={inputStyle}
+            >
+              <option value="direct">direct</option>
+              <option value="iterative">iterative</option>
+            </select>
+          </label>
+
+          <label style={labelStyle}>
+            Matrix Storage
+            <select
+              value={project.solver.matrix_storage}
+              onChange={(e) =>
+                setProject((prev) => ({
+                  ...prev,
+                  solver: { ...prev.solver, matrix_storage: e.target.value },
+                }))
+              }
+              style={inputStyle}
+            >
+              <option value="sparse">sparse</option>
+              <option value="dense">dense</option>
+            </select>
+          </label>
         </div>
       )}
 
@@ -614,7 +750,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
       {activeTab === 'export' && (
         <div style={cardStyle}>
           <div style={sectionHeaderStyle}>
-            <span>Backend Export Artifacts</span>
+            <span>Export Options</span>
           </div>
           <div style={{ display: 'grid', gap: '8px' }}>
             {Object.keys(project.export)
@@ -675,9 +811,15 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
       {generatedMesh?.mesh && (
         <div style={cardStyle}>
           <div style={sectionHeaderStyle}>
-            <span style={{ color: '#4ade80' }}>Backend Mesh Output</span>
+            <span style={{ color: '#4ade80' }}>Backend Analysis Output</span>
             <span className="mono-tag" style={{ fontSize: '10px', color: '#9ca3af' }}>
-              h = {generatedMesh.mesh.target_mesh_size} m
+              h ={' '}
+              {(
+                generatedMesh.mesh.used_edge_length ??
+                generatedMesh.mesh.target_mesh_size ??
+                0
+              ).toFixed(3)}{' '}
+              m
             </span>
           </div>
 
@@ -727,7 +869,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
       <div style={{ ...cardStyle, marginTop: 'auto' }}>
         <div style={sectionHeaderStyle}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-            <Code2 size={13} color="#38bdf8" /> Backend Mesh Endpoint
+            <Code2 size={13} color="#38bdf8" /> Analysis Endpoint
           </span>
           <button
             type="button"
@@ -748,7 +890,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
 
         <input
           type="text"
-          value={project.backendEndpoint || 'http://127.0.0.1:8000/api/finmod/mesh'}
+          value={activeEndpoint}
           onChange={(e) => setProject((prev) => ({ ...prev, backendEndpoint: e.target.value }))}
           style={{ ...inputStyle, fontSize: '11px', marginBottom: '8px' }}
         />
@@ -756,7 +898,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
         <pre
           style={{
             margin: 0,
-            maxHeight: '150px',
+            maxHeight: '160px',
             overflow: 'auto',
             padding: '8px',
             background: '#111215',
@@ -822,16 +964,15 @@ const monoDetailStyle = {
 };
 
 const smallActionBtnStyle = {
-  flex: 1,
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
   gap: '4px',
-  padding: '6px 8px',
+  padding: '4px 8px',
   borderRadius: '4px',
   background: '#111215',
   border: '1px solid #30333b',
   color: '#e4e4e7',
-  fontSize: '11px',
+  fontSize: '10.5px',
   fontFamily: 'var(--font-mono)',
 };

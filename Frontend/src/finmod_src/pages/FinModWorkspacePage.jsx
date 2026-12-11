@@ -21,7 +21,7 @@ export default function FinModWorkspacePage() {
   const [activeTool, setActiveTool] = useState('line');
   const [draftPoints, setDraftPoints] = useState([]);
   const [statusMessage, setStatusMessage] = useState(
-    'Blank workspace ready. Draft geometry, assign supports/loads, then click Generate Mesh.'
+    'Blank workspace ready. Draw a closed outer region, assign supports/loads, then click Generate Mesh.'
   );
 
   const [viewMode, setViewMode] = useState('2d');
@@ -128,11 +128,18 @@ export default function FinModWorkspacePage() {
       ...prev,
       geometry: { nodes: [], shapes: [] },
       boundary_conditions: [],
-      loads: { ...prev.loads, nodal_loads: [], point_loads: [], line_loads: [], pressure_loads: [] },
+      loads: {
+        ...prev.loads,
+        nodal_loads: [],
+        point_loads: [],
+        line_loads: [],
+        pressure_loads: [],
+      },
     }));
     setDraftPoints([]);
     setGeneratedMesh(null);
     setBackendError(null);
+    setStatusMessage('Canvas cleared.');
   };
 
   const handleSave = () => {
@@ -147,14 +154,26 @@ export default function FinModWorkspacePage() {
     setHistoryList(nextList);
   };
 
-  // Pure Backend Mesh Generation Request (Zero Frontend Calculation)
+  // Pure Backend Analysis & Mesh Generation Request (Zero Frontend Calculation)
   const handleGenerateMesh = async () => {
+    const payload = buildBackendPayload(project);
+
+    if (payload.geometry.boundary_loops.length === 0) {
+      const msg =
+        'Draw at least one closed outer region (Rectangle or closed Polyline) before running analysis.';
+      setBackendError(msg);
+      setStatusMessage(msg);
+      return;
+    }
+
     setIsGeneratingMesh(true);
     setBackendError(null);
     handleSave();
 
-    const payload = buildBackendPayload(project);
-    const endpoint = project.backendEndpoint || 'http://127.0.0.1:8000/api/finmod/mesh';
+    const endpoint =
+      !project.backendEndpoint || project.backendEndpoint.endsWith('/api/finmod/mesh')
+        ? 'http://127.0.0.1:8000/api/analysis/run'
+        : project.backendEndpoint;
 
     try {
       const res = await fetch(endpoint, {
@@ -166,18 +185,25 @@ export default function FinModWorkspacePage() {
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.detail || data.error || `HTTP ${res.status}`);
+        const detail =
+          typeof data.detail === 'string'
+            ? data.detail
+            : Array.isArray(data.detail)
+            ? data.detail.map((d) => `${d.loc?.join('.')}: ${d.msg}`).join(' | ')
+            : `HTTP ${res.status}`;
+        throw new Error(detail);
       }
 
       setGeneratedMesh(data);
       const m = data.mesh || data;
+      const edgeLen = m.used_edge_length ?? m.target_mesh_size;
       setStatusMessage(
-        `Backend mesh received (${m.node_count ?? m.nodes?.length ?? 0} nodes, ${
+        `Analysis complete (${m.node_count ?? m.nodes?.length ?? 0} nodes, ${
           m.element_count ?? m.elements?.length ?? 0
-        } T3 elements, h = ${m.target_mesh_size ?? 'auto'} m).`
+        } T3 elements${edgeLen != null ? `, edge = ${Number(edgeLen).toFixed(3)} m` : ''}).`
       );
     } catch (err) {
-      setBackendError(`Backend connection failed (${endpoint}): ${err.message}`);
+      setBackendError(`Backend error (${endpoint}): ${err.message}`);
       setStatusMessage(`Backend error: ${err.message}`);
     } finally {
       setIsGeneratingMesh(false);
