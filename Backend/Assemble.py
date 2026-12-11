@@ -5,20 +5,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
-
 from FinModEngine.Loading.Loads import LoadConditions
-from FinModEngine.Meshing.TwoDimensionObj import (
-    Geometry,
-    PlanarMesher,
-    TriangleElement,
-    clamp01,
-)
-from FinModEngine.Supports.Supports import (
-    DOF,
-    BoundaryConditions,
-    SupportType,
-    build_node_index_map,
-)
+from FinModEngine.Meshing.TwoDimensionObj import (Geometry,PlanarMesher,TriangleElement,clamp01,)
+from FinModEngine.Supports.Supports import (DOF,BoundaryConditions,SupportType,build_node_index_map,)
 
 
 @dataclass
