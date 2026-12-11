@@ -2,13 +2,13 @@ from fastapi import APIRouter, HTTPException
 from pathlib import Path
 import uuid
 
-from app.schemas.analysis_schemas import AnalysisRequest
 
-from app.schemas.geometry_service import build_geometry
-from app.schemas.meshing_service import generate_mesh
-from app.schemas.support_service import apply_supports
-from app.schemas.loading_service import apply_loads
-from app.schemas.visualization_service import create_visualization
+from app.services.analysis_schemas import AnalysisRequest
+from app.services.geometry_service import build_geometry
+from app.services.meshing_service import generate_mesh
+from app.services.support_service import apply_supports
+from app.services.loading_service import apply_loads
+from app.services.visualization_service import create_visualization
 
 from app.utils.response_builder import build_analysis_response
 
