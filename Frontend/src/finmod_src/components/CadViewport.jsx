@@ -1,5 +1,13 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { RotateCcw, Layers, FileImage } from 'lucide-react';
+
+/**
+ * Generates collision-free shape IDs so deleting a shape never causes
+ * duplicate keys in geometry_service.py's loop_id_map
+ */
+function createUniqueShapeId() {
+  return Date.now() + Math.floor(Math.random() * 10000);
+}
 
 /**
  * Computes exact circumcircle SVG arc path & geometry from 3 points (p1 -> p2 -> p3)
@@ -80,7 +88,6 @@ export default function CadViewport({
   const xInputRef = useRef(null);
   const yInputRef = useRef(null);
 
-  // Automatically switch back to CAD view if mesh is cleared
   useEffect(() => {
     if (!generatedMesh?.visualization?.svg) {
       setShowBackendSvgView(false);
@@ -167,7 +174,7 @@ export default function CadViewport({
           shapes: [
             ...prev.geometry.shapes,
             {
-              id: prev.geometry.shapes.length + 1,
+              id: createUniqueShapeId(),
               type: 'polyline',
               closed: isClosed,
               points: cleanPts,
@@ -254,7 +261,7 @@ export default function CadViewport({
         boundary_conditions: [
           ...prev.boundary_conditions,
           {
-            id: prev.boundary_conditions.length + 1,
+            id: createUniqueShapeId(),
             type: 'point_support',
             location: [pt.x, pt.y],
             support_type: 'pinned',
@@ -274,11 +281,11 @@ export default function CadViewport({
           point_loads: [
             ...prev.loads.point_loads,
             {
-              id: prev.loads.point_loads.length + 1,
+              id: createUniqueShapeId(),
               location: [pt.x, pt.y],
               force: { fx: 500.0, fy: -1000.0 },
               node_resolution: 'nearest_mesh_node',
-              maximum_snap_distance: 1e-6,
+              maximum_snap_distance: 1e-4,
             },
           ],
         },
@@ -327,7 +334,7 @@ export default function CadViewport({
                 shapes: [
                   ...prev.geometry.shapes,
                   {
-                    id: prev.geometry.shapes.length + 1,
+                    id: createUniqueShapeId(),
                     type: 'arc',
                     closed: false,
                     start: p1,
@@ -374,7 +381,7 @@ export default function CadViewport({
             shapes: [
               ...prev.geometry.shapes,
               {
-                id: prev.geometry.shapes.length + 1,
+                id: createUniqueShapeId(),
                 type: 'line',
                 closed: false,
                 start: p1,
@@ -409,7 +416,7 @@ export default function CadViewport({
             shapes: [
               ...prev.geometry.shapes,
               {
-                id: prev.geometry.shapes.length + 1,
+                id: createUniqueShapeId(),
                 type: 'rectangle',
                 closed: true,
                 points: corners,
@@ -435,7 +442,7 @@ export default function CadViewport({
             shapes: [
               ...prev.geometry.shapes,
               {
-                id: prev.geometry.shapes.length + 1,
+                id: createUniqueShapeId(),
                 type: 'circle',
                 closed: true,
                 center: p1,
@@ -446,16 +453,16 @@ export default function CadViewport({
           },
         };
       });
-      setCommandLog(`Closed Circle Domain created: R = ${r.toFixed(2)} m (Ø ${(r * 2).toFixed(2)} m)`);
+      setCommandLog(`Circular Hole created: R = ${r.toFixed(2)} m (Ø ${(r * 2).toFixed(2)} m)`);
     } else if (activeTool === 'roller_support') {
       commitProjectChange((prev) => ({
         ...prev,
         boundary_conditions: [
           ...prev.boundary_conditions,
           {
-            id: prev.boundary_conditions.length + 1,
+            id: createUniqueShapeId(),
             type: 'line_support',
-            selection: { start: [p1.x, p1.y], end: [p2.x, p2.y], tolerance: 1e-7 },
+            selection: { start: [p1.x, p1.y], end: [p2.x, p2.y], tolerance: 1e-6 },
             support_type: 'roller_y',
             prescribed_displacement: { uy: 0.0 },
           },
@@ -470,8 +477,8 @@ export default function CadViewport({
           line_loads: [
             ...prev.loads.line_loads,
             {
-              id: prev.loads.line_loads.length + 1,
-              selection: { start: [p1.x, p1.y], end: [p2.x, p2.y], tolerance: 1e-7 },
+              id: createUniqueShapeId(),
+              selection: { start: [p1.x, p1.y], end: [p2.x, p2.y], tolerance: 1e-6 },
               load_type: 'uniform_line_load',
               qx: 0.0,
               qy: -1000.0,
@@ -555,9 +562,9 @@ export default function CadViewport({
     };
   };
 
-  // Extract Backend Mesh Object cleanly (supports nested generatedMesh.mesh or top-level)
+  // Extract Backend Mesh Object cleanly
   const meshData = generatedMesh?.mesh || generatedMesh;
-  const backendNodesMap = React.useMemo(() => {
+  const backendNodesMap = useMemo(() => {
     const map = new Map();
     if (Array.isArray(meshData?.nodes)) {
       meshData.nodes.forEach((n, idx) => {
@@ -610,7 +617,7 @@ export default function CadViewport({
         ] · Tool: {activeTool.toUpperCase()}
       </div>
 
-      {/* Top-Right Viewport Layer Switcher (Interactive CAD vs Backend SVG Render + ISO Reset) */}
+      {/* Top-Right Viewport Layer Switcher */}
       <div
         style={{
           position: 'absolute',
@@ -864,8 +871,9 @@ export default function CadViewport({
                       <polygon
                         key={shape.id}
                         points={ptsAttr}
-                        fill={CLOSED_FILL}
-                        stroke={STROKE_COLOR}
+                        fill={shape.isHole ? '#111215' : CLOSED_FILL}
+                        stroke={shape.isHole ? '#f43f5e' : STROKE_COLOR}
+                        strokeDasharray={shape.isHole ? '5 3' : undefined}
                         strokeWidth="2"
                       />
                     );
@@ -889,8 +897,9 @@ export default function CadViewport({
                       cx={c.sx}
                       cy={c.sy}
                       r={shape.radius * SCALE}
-                      fill={CLOSED_FILL}
-                      stroke={STROKE_COLOR}
+                      fill="#111215"
+                      stroke="#f43f5e"
+                      strokeDasharray="5 3"
                       strokeWidth="2"
                     />
                   );
@@ -915,7 +924,7 @@ export default function CadViewport({
                 return null;
               })}
 
-              {/* Backend Generated T3/Q4 Finite Element Mesh Overlay */}
+              {/* Backend Generated T3 Finite Element Mesh Overlay */}
               {project.visualization.show_mesh &&
                 Array.isArray(meshData?.elements) &&
                 backendNodesMap.size > 0 &&
@@ -985,7 +994,7 @@ export default function CadViewport({
                   );
                 })}
 
-              {/* Backend Resolved Supports (fix_x / fix_y on mesh nodes) */}
+              {/* Backend Resolved Supports */}
               {project.visualization.show_boundary_conditions &&
                 Array.isArray(generatedMesh?.supports) &&
                 generatedMesh.supports.map((sup, idx) => {
@@ -1014,7 +1023,7 @@ export default function CadViewport({
                   );
                 })}
 
-              {/* Backend Resolved Nodal Force Vectors (from force_vector array [fx0, fy0, fx1, fy1, ...]) */}
+              {/* Backend Resolved Nodal Force Vectors */}
               {project.visualization.show_load_vectors &&
                 Array.isArray(generatedMesh?.force_vector) &&
                 Array.from(backendNodesMap.values()).map((n) => {
@@ -1027,7 +1036,6 @@ export default function CadViewport({
                   const ux = fx / mag;
                   const uy = fy / mag;
                   const arrowLen = 28;
-                  // Note: SVG Y points down, so negate uy
                   const x2 = s.sx + ux * arrowLen;
                   const y2 = s.sy - uy * arrowLen;
 
@@ -1214,8 +1222,8 @@ export default function CadViewport({
                           cursorWorld.y - draftPoints[0].y
                         ) * SCALE
                       }
-                      fill={CLOSED_FILL}
-                      stroke="#38bdf8"
+                      fill="#111215"
+                      stroke="#f43f5e"
                       strokeWidth="1.5"
                       strokeDasharray="5 4"
                     />
@@ -1407,13 +1415,13 @@ export default function CadViewport({
                         <polygon
                           points={back.map((p) => `${p.sx},${p.sy}`).join(' ')}
                           fill="none"
-                          stroke="rgba(56,189,248,0.35)"
+                          stroke="rgba(244,63,94,0.35)"
                           strokeWidth="1.2"
                         />
                         <polygon
                           points={front.map((p) => `${p.sx},${p.sy}`).join(' ')}
-                          fill={CLOSED_FILL}
-                          stroke={STROKE_COLOR}
+                          fill="rgba(244,63,94,0.12)"
+                          stroke="#f43f5e"
                           strokeWidth="2"
                         />
                       </g>
@@ -1463,7 +1471,9 @@ export default function CadViewport({
           <span>
             MESH GENERATED · Nodes: {meshData.node_count ?? meshData.nodes?.length ?? 0} · Elements
             (T3): {meshData.element_count ?? meshData.elements?.length ?? 0}
-            {meshData.target_mesh_size ? ` · h = ${meshData.target_mesh_size} m` : ''}
+            {(meshData.used_edge_length ?? meshData.target_mesh_size) != null
+              ? ` · edge = ${Number(meshData.used_edge_length ?? meshData.target_mesh_size).toFixed(3)} m`
+              : ''}
           </span>
           <span>
             Supports: {generatedMesh.supports?.length ?? 0} · DOFs:{' '}

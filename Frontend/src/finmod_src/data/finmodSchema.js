@@ -108,6 +108,7 @@ export function buildBackendPayload(project) {
       const verts = s.points.map((p) => ({ x: Number(p.x), y: Number(p.y) }));
       closedPolygons.push({
         id: s.id,
+        isHoleExplicit: typeof s.isHole === 'boolean' ? s.isHole : null,
         vertices: verts,
         area: Math.abs(polygonSignedArea(verts)),
       });
@@ -121,14 +122,19 @@ export function buildBackendPayload(project) {
     }
   }
 
-  // Largest closed polygon is the single outer boundary (is_hole: false);
-  // any closed polygon inside it becomes an interior polygonal hole (is_hole: true)
-  closedPolygons.sort((a, b) => b.area - a.area);
-  const outerPoly = closedPolygons[0];
+  // Pick explicit outer boundary (isHole === false) first, otherwise largest closed polygon
+  const explicitOuter = closedPolygons.find((p) => p.isHoleExplicit === false);
+  const sortedByArea = [...closedPolygons].sort((a, b) => b.area - a.area);
+  const outerPoly = explicitOuter || sortedByArea[0];
 
-  const boundary_loops = closedPolygons.map((poly, idx) => {
+  const boundary_loops = closedPolygons.map((poly) => {
     const isHole =
-      idx > 0 && outerPoly ? isPointInsidePolygon(poly.vertices[0], outerPoly.vertices) : idx > 0;
+      poly.isHoleExplicit !== null
+        ? poly.isHoleExplicit
+        : outerPoly && poly.id !== outerPoly.id
+        ? isPointInsidePolygon(poly.vertices[0], outerPoly.vertices)
+        : false;
+
     return {
       id: poly.id,
       is_hole: isHole,
@@ -144,7 +150,7 @@ export function buildBackendPayload(project) {
     }
   }
 
-  // Map supports to SupportInput (resolving node_id for node_support, or falling back to zero-length line_support)
+  // Map supports to SupportInput
   const supports = (project.boundary_conditions || []).map((bc, idx) => {
     if (bc.type === 'point_support' || bc.type === 'node_support') {
       const px = Number(bc.location[0]);
@@ -163,7 +169,6 @@ export function buildBackendPayload(project) {
         };
       }
 
-      // Non-vertex point along a boundary edge -> resolve via zero-length line_support
       return {
         id: bc.id ?? idx + 1,
         type: 'line_support',

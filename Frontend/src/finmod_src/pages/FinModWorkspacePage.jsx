@@ -158,6 +158,11 @@ export default function FinModWorkspacePage() {
   const handleGenerateMesh = async () => {
     const payload = buildBackendPayload(project);
 
+    console.group('FinMod -> Backend /api/analysis/run');
+    console.log('1. Raw project.geometry:', JSON.parse(JSON.stringify(project.geometry)));
+    console.log('2. Exact serialized payload:', JSON.parse(JSON.stringify(payload)));
+    console.groupEnd();
+
     if (payload.geometry.boundary_loops.length === 0) {
       const msg =
         'Draw at least one closed outer region (Rectangle or closed Polyline) before running analysis.';
@@ -183,6 +188,7 @@ export default function FinModWorkspacePage() {
       });
 
       const data = await res.json();
+      console.log('3. Backend HTTP status & response:', res.status, data);
 
       if (!res.ok) {
         const detail =
@@ -203,6 +209,7 @@ export default function FinModWorkspacePage() {
         } T3 elements${edgeLen != null ? `, edge = ${Number(edgeLen).toFixed(3)} m` : ''}).`
       );
     } catch (err) {
+      console.error('4. Backend request failed:', err);
       setBackendError(`Backend error (${endpoint}): ${err.message}`);
       setStatusMessage(`Backend error: ${err.message}`);
     } finally {

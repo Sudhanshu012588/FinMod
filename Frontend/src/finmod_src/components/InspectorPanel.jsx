@@ -60,7 +60,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
         ...prev.loads,
         nodal_loads: [
           ...prev.loads.nodal_loads,
-          { id: prev.loads.nodal_loads.length + 1, node_id: 0, fx: 0.0, fy: -500.0 },
+          { id: Date.now(), node_id: 0, fx: 0.0, fy: -500.0 },
         ],
       },
     }));
@@ -103,6 +103,92 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
     }));
   };
 
+  const togglePolygonHole = (shapeId) => {
+    setProject((prev) => ({
+      ...prev,
+      geometry: {
+        ...prev.geometry,
+        shapes: prev.geometry.shapes.map((s) =>
+          s.id === shapeId ? { ...s, isHole: !s.isHole } : s
+        ),
+      },
+    }));
+  };
+
+  const addPolygonHole = () => {
+    setProject((prev) => ({
+      ...prev,
+      geometry: {
+        ...prev.geometry,
+        shapes: [
+          ...prev.geometry.shapes,
+          {
+            id: Date.now() + Math.floor(Math.random() * 10000),
+            type: 'polyline',
+            closed: true,
+            isHole: true,
+            points: [
+              { x: 1.5, y: 1.5 },
+              { x: 2.5, y: 1.5 },
+              { x: 2.5, y: 2.5 },
+              { x: 1.5, y: 2.5 },
+            ],
+            nodeIds: [],
+          },
+        ],
+      },
+    }));
+  };
+
+  const updatePolygonVertex = (shapeId, vertexIdx, axis, val) => {
+    setProject((prev) => ({
+      ...prev,
+      geometry: {
+        ...prev.geometry,
+        shapes: prev.geometry.shapes.map((s) => {
+          if (s.id !== shapeId) return s;
+          const nextPts = s.points.map((pt, i) =>
+            i === vertexIdx ? { ...pt, [axis]: parseFloat(val) || 0 } : pt
+          );
+          return { ...s, points: nextPts };
+        }),
+      },
+    }));
+  };
+
+  const addPolygonVertex = (shapeId) => {
+    setProject((prev) => ({
+      ...prev,
+      geometry: {
+        ...prev.geometry,
+        shapes: prev.geometry.shapes.map((s) => {
+          if (s.id !== shapeId) return s;
+          const last = s.points[s.points.length - 1] || { x: 2.0, y: 2.0 };
+          return {
+            ...s,
+            points: [...s.points, { x: Number((last.x + 0.5).toFixed(3)), y: last.y }],
+          };
+        }),
+      },
+    }));
+  };
+
+  const deletePolygonVertex = (shapeId, vertexIdx) => {
+    setProject((prev) => ({
+      ...prev,
+      geometry: {
+        ...prev.geometry,
+        shapes: prev.geometry.shapes.map((s) => {
+          if (s.id !== shapeId || s.points.length <= 3) return s;
+          return {
+            ...s,
+            points: s.points.filter((_, i) => i !== vertexIdx),
+          };
+        }),
+      },
+    }));
+  };
+
   const deleteSupport = (bcId) => {
     setProject((prev) => ({
       ...prev,
@@ -136,6 +222,10 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
     !project.backendEndpoint || project.backendEndpoint.endsWith('/api/finmod/mesh')
       ? 'http://127.0.0.1:8000/api/analysis/run'
       : project.backendEndpoint;
+
+  const polygonHoles = project.geometry.shapes.filter(
+    (s) => (s.type === 'rectangle' || s.type === 'polyline') && s.closed && s.isHole
+  );
 
   return (
     <aside
@@ -175,13 +265,14 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
       {/* 1. GEOMETRY TAB */}
       {activeTab === 'geometry' && (
         <div style={{ display: 'grid', gap: '12px' }}>
+          {/* Drawn Entities */}
           <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <span>Drawn Entities ({project.geometry.shapes.length})</span>
             </div>
             {project.geometry.shapes.length === 0 ? (
               <div style={{ color: '#71717a', fontSize: '11.5px' }}>
-                No shapes drawn yet. Draw a closed Rectangle or Polyline as the outer domain, plus optional interior Circles/Polylines as holes.
+                Draw a closed Rectangle or Polyline as the outer boundary, then add Circular or Polygonal holes below.
               </div>
             ) : (
               <div style={{ display: 'grid', gap: '6px' }}>
@@ -197,26 +288,310 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
                       borderRadius: '4px',
                       border: '1px solid #26282e',
                       fontFamily: 'var(--font-mono)',
-                      fontSize: '11px',
+                      fontSize: '10.5px',
+                      gap: '6px',
                     }}
                   >
-                    <span>
-                      #{s.id} · {s.type.toUpperCase()} {s.closed ? '[CLOSED]' : '[OPEN]'}
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {s.type.toUpperCase()}{' '}
+                      {s.type === 'circle' || s.isHole
+                        ? '[HOLE]'
+                        : s.closed
+                        ? '[OUTER]'
+                        : '[OPEN]'}
                     </span>
-                    <button onClick={() => deleteShape(s.id)} style={{ color: '#71717a' }}>
-                      <Trash2 size={13} />
-                    </button>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      {(s.type === 'rectangle' || s.type === 'polyline') && s.closed && (
+                        <button
+                          type="button"
+                          onClick={() => togglePolygonHole(s.id)}
+                          title="Toggle Outer Domain vs Interior Hole"
+                          style={{
+                            padding: '2px 6px',
+                            borderRadius: '3px',
+                            background: s.isHole ? 'rgba(244,63,94,0.2)' : '#1e2025',
+                            border: '1px solid #30333b',
+                            color: s.isHole ? '#fb7185' : '#9ca3af',
+                            fontSize: '9.5px',
+                          }}
+                        >
+                          {s.isHole ? 'Hole' : 'Outer'}
+                        </button>
+                      )}
+                      <button type="button" onClick={() => deleteShape(s.id)} style={{ color: '#71717a' }}>
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
             )}
           </div>
 
+          {/* Explicit Interior Polygonal Holes Builder */}
+          <div style={cardStyle}>
+            <div style={sectionHeaderStyle}>
+              <span>Interior Polygonal Holes ({polygonHoles.length})</span>
+              <button type="button" onClick={addPolygonHole} style={smallActionBtnStyle}>
+                <Plus size={12} /> Add Poly Hole
+              </button>
+            </div>
+
+            {polygonHoles.length === 0 ? (
+              <div style={{ color: '#71717a', fontSize: '11px' }}>
+                Click &ldquo;+ Add Poly Hole&rdquo; or draw a closed Rectangle/Polyline inside the outer boundary and toggle it to <b>Hole</b>.
+              </div>
+            ) : (
+              polygonHoles.map((poly, pIdx) => (
+                <div
+                  key={poly.id}
+                  style={{
+                    background: '#111215',
+                    border: '1px solid #26282e',
+                    borderRadius: '4px',
+                    padding: '8px',
+                    display: 'grid',
+                    gap: '6px',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '10.5px',
+                      color: '#fb7185',
+                    }}
+                  >
+                    <span>
+                      Poly Hole #{pIdx + 1} ({poly.points.length} pts)
+                    </span>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button
+                        type="button"
+                        onClick={() => addPolygonVertex(poly.id)}
+                        style={{
+                          padding: '2px 6px',
+                          borderRadius: '3px',
+                          background: '#1e2025',
+                          border: '1px solid #30333b',
+                          color: '#38bdf8',
+                          fontSize: '9.5px',
+                        }}
+                      >
+                        + Vertex
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteShape(poly.id)}
+                        style={{ color: '#71717a' }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {poly.points.map((pt, vIdx) => (
+                    <div
+                      key={vIdx}
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '26px 1fr 1fr auto',
+                        gap: '4px',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: '10px',
+                          color: '#71717a',
+                        }}
+                      >
+                        P{vIdx + 1}
+                      </span>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={pt.x}
+                        onChange={(e) => updatePolygonVertex(poly.id, vIdx, 'x', e.target.value)}
+                        style={inputStyle}
+                      />
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={pt.y}
+                        onChange={(e) => updatePolygonVertex(poly.id, vIdx, 'y', e.target.value)}
+                        style={inputStyle}
+                      />
+                      <button
+                        type="button"
+                        disabled={poly.points.length <= 3}
+                        onClick={() => deletePolygonVertex(poly.id, vIdx)}
+                        style={{
+                          color: poly.points.length <= 3 ? '#3f3f46' : '#71717a',
+                          cursor: poly.points.length <= 3 ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Explicit Interior Circular Holes Builder */}
+          <div style={cardStyle}>
+            <div style={sectionHeaderStyle}>
+              <span>Interior Circular Holes</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setProject((prev) => ({
+                    ...prev,
+                    geometry: {
+                      ...prev.geometry,
+                      shapes: [
+                        ...prev.geometry.shapes,
+                        {
+                          id: Date.now() + Math.floor(Math.random() * 10000),
+                          type: 'circle',
+                          closed: true,
+                          center: { x: 2.0, y: 2.0 },
+                          radius: 0.5,
+                          nodeIds: [],
+                        },
+                      ],
+                    },
+                  }))
+                }
+                style={smallActionBtnStyle}
+              >
+                <Plus size={12} /> Add Circle Hole
+              </button>
+            </div>
+
+            {project.geometry.shapes.filter((s) => s.type === 'circle').length === 0 ? (
+              <div style={{ color: '#71717a', fontSize: '11px' }}>
+                Click &ldquo;+ Add Circle Hole&rdquo; or use the Circle tool inside an outer boundary to place a circular cutout.
+              </div>
+            ) : (
+              project.geometry.shapes
+                .filter((s) => s.type === 'circle')
+                .map((hole) => (
+                  <div
+                    key={hole.id}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr 1fr auto',
+                      gap: '4px',
+                      alignItems: 'end',
+                    }}
+                  >
+                    <label style={labelStyle}>
+                      cx
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={hole.center.x}
+                        onChange={(e) =>
+                          setProject((prev) => ({
+                            ...prev,
+                            geometry: {
+                              ...prev.geometry,
+                              shapes: prev.geometry.shapes.map((s) =>
+                                s.id === hole.id
+                                  ? {
+                                      ...s,
+                                      center: {
+                                        ...s.center,
+                                        x: parseFloat(e.target.value) || 0,
+                                      },
+                                    }
+                                  : s
+                              ),
+                            },
+                          }))
+                        }
+                        style={inputStyle}
+                      />
+                    </label>
+                    <label style={labelStyle}>
+                      cy
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={hole.center.y}
+                        onChange={(e) =>
+                          setProject((prev) => ({
+                            ...prev,
+                            geometry: {
+                              ...prev.geometry,
+                              shapes: prev.geometry.shapes.map((s) =>
+                                s.id === hole.id
+                                  ? {
+                                      ...s,
+                                      center: {
+                                        ...s.center,
+                                        y: parseFloat(e.target.value) || 0,
+                                      },
+                                    }
+                                  : s
+                              ),
+                            },
+                          }))
+                        }
+                        style={inputStyle}
+                      />
+                    </label>
+                    <label style={labelStyle}>
+                      r (m)
+                      <input
+                        type="number"
+                        step="0.05"
+                        min="0.01"
+                        value={hole.radius}
+                        onChange={(e) =>
+                          setProject((prev) => ({
+                            ...prev,
+                            geometry: {
+                              ...prev.geometry,
+                              shapes: prev.geometry.shapes.map((s) =>
+                                s.id === hole.id
+                                  ? {
+                                      ...s,
+                                      radius: Math.max(0.01, parseFloat(e.target.value) || 0.1),
+                                    }
+                                  : s
+                              ),
+                            },
+                          }))
+                        }
+                        style={inputStyle}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => deleteShape(hole.id)}
+                      style={{ color: '#71717a', paddingBottom: '6px' }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))
+            )}
+          </div>
+
+          {/* Drafted Vertices */}
           <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <span>Vertices ({project.geometry.nodes.length})</span>
             </div>
-            <div style={{ maxHeight: '160px', overflowY: 'auto', display: 'grid', gap: '4px' }}>
+            <div style={{ maxHeight: '140px', overflowY: 'auto', display: 'grid', gap: '4px' }}>
               {project.geometry.nodes.map((n) => (
                 <div
                   key={n.id}
@@ -242,7 +617,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
         </div>
       )}
 
-      {/* Material & Meshing Parameters (Visible on Geometry & Solver Tabs) */}
+      {/* Material & Meshing Parameters */}
       {(activeTab === 'geometry' || activeTab === 'solver') && (
         <div style={cardStyle}>
           <div style={sectionHeaderStyle}>
@@ -391,13 +766,13 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
               Select Point Pin or Line Roller in the ribbon and click on the CAD grid to assign supports.
             </div>
           ) : (
-            project.boundary_conditions.map((bc) => (
+            project.boundary_conditions.map((bc, idx) => (
               <div key={bc.id} style={cardStyle}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: '#c084fc' }}>
-                    BC #{bc.id} · {bc.type === 'point_support' ? 'node_support' : 'line_support'}
+                    BC #{idx + 1} · {bc.type === 'point_support' ? 'node_support' : 'line_support'}
                   </span>
-                  <button onClick={() => deleteSupport(bc.id)} style={{ color: '#71717a' }}>
+                  <button type="button" onClick={() => deleteSupport(bc.id)} style={{ color: '#71717a' }}>
                     <Trash2 size={13} />
                   </button>
                 </div>
@@ -418,7 +793,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
 
                 {bc.type === 'point_support' ? (
                   <div style={monoDetailStyle}>
-                    start: ({bc.location[0]}, {bc.location[1]})
+                    location: ({bc.location[0]}, {bc.location[1]})
                   </div>
                 ) : (
                   <div style={monoDetailStyle}>
@@ -436,15 +811,14 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
       {/* 3. LOADS TAB */}
       {activeTab === 'loads' && (
         <div style={{ display: 'grid', gap: '12px' }}>
-          {/* Point Loads */}
           <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <span>Point Loads ({project.loads.point_loads.length})</span>
             </div>
-            {project.loads.point_loads.map((pl) => (
+            {project.loads.point_loads.map((pl, idx) => (
               <div key={pl.id} style={{ display: 'grid', gap: '6px', marginBottom: '8px' }}>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: '#fbbf24' }}>
-                  PL #{pl.id} @ ({pl.location[0]}, {pl.location[1]})
+                  PL #{idx + 1} @ ({pl.location[0]}, {pl.location[1]})
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
                   <label style={labelStyle}>
@@ -470,7 +844,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
                   maximum_snap_distance (m)
                   <input
                     type="number"
-                    step="1e-6"
+                    step="1e-4"
                     value={pl.maximum_snap_distance}
                     onChange={(e) => updatePointLoad(pl.id, 'maximum_snap_distance', e.target.value)}
                     style={inputStyle}
@@ -480,15 +854,14 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
             ))}
           </div>
 
-          {/* Line Loads */}
           <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <span>Line Loads ({project.loads.line_loads.length})</span>
             </div>
-            {project.loads.line_loads.map((ll) => (
+            {project.loads.line_loads.map((ll, idx) => (
               <div key={ll.id} style={{ display: 'grid', gap: '6px', marginBottom: '8px' }}>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: '#f87171' }}>
-                  LL #{ll.id} ({ll.selection.start.join(',')}) → ({ll.selection.end.join(',')})
+                  LL #{idx + 1} ({ll.selection.start.join(',')}) → ({ll.selection.end.join(',')})
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
                   <label style={labelStyle}>
@@ -514,11 +887,10 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
             ))}
           </div>
 
-          {/* Nodal Loads */}
           <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <span>Nodal Loads ({project.loads.nodal_loads.length})</span>
-              <button onClick={addNodalLoad} style={smallActionBtnStyle}>
+              <button type="button" onClick={addNodalLoad} style={smallActionBtnStyle}>
                 <Plus size={12} /> Add
               </button>
             </div>
@@ -560,6 +932,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
                   />
                 </label>
                 <button
+                  type="button"
                   onClick={() => deleteNodalLoad(nl.id)}
                   style={{ color: '#71717a', paddingBottom: '6px' }}
                 >
@@ -569,7 +942,6 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
             ))}
           </div>
 
-          {/* Body Acceleration */}
           <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <span>Body Acceleration (m/s²)</span>
@@ -807,7 +1179,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
         </div>
       )}
 
-      {/* Backend Mesh & Matrix Response Summary (Shown once backend responds) */}
+      {/* Backend Mesh & Matrix Response Summary */}
       {generatedMesh?.mesh && (
         <div style={cardStyle}>
           <div style={sectionHeaderStyle}>
