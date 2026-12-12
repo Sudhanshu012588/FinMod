@@ -174,6 +174,21 @@ class Geometry:
 
         return arc_node_ids
 
+    # Creates a closed circular outer boundary loop with `segments` subdivisions
+    def add_circular_boundary(
+        self, cx: float, cy: float, radius: float, segments: int = 48
+    ) -> int:
+        if radius <= 0 or segments < 3:
+            return -1
+        outer_nodes: List[int] = []
+        for i in range(segments):
+            # Counter-clockwise angle progression for outer boundary
+            theta = 2.0 * PI * float(i) / segments
+            x = cx + radius * math.cos(theta)
+            y = cy + radius * math.sin(theta)
+            outer_nodes.append(self.add_node(x, y))
+        return self.add_boundary_loop(outer_nodes, is_hole=False, allow_discontinuities=False)
+
     # Creates a closed circular hole loop with `segments` subdivisions
     def add_circular_hole(
         self, cx: float, cy: float, radius: float, segments: int = 24
@@ -341,6 +356,31 @@ class PlanarMesher:
             p2 = self._geom.get_node(ring[(i + 1) % n])
             area += p1.x * p2.y - p2.x * p1.y
         return area * 0.5
+
+    def _point_in_ring(self, x: float, y: float, ring: List[int]) -> bool:
+        inside = False
+        n = len(ring)
+        for i in range(n):
+            a = self._geom.get_node(ring[i])
+            b = self._geom.get_node(ring[(i + 1) % n])
+            if ((a.y > y) != (b.y > y)) and (
+                x < (b.x - a.x) * (y - a.y) / (b.y - a.y + 1e-18) + a.x
+            ):
+                inside = not inside
+        return inside
+
+    def _is_segment_inside_domain(
+        self, id_a: int, id_b: int, outer_ring: List[int], hole_rings: List[List[int]]
+    ) -> bool:
+        a = self._geom.get_node(id_a)
+        b = self._geom.get_node(id_b)
+        mx, my = 0.5 * (a.x + b.x), 0.5 * (a.y + b.y)
+        if not self._point_in_ring(mx, my, outer_ring):
+            return False
+        for hole in hole_rings:
+            if self._point_in_ring(mx, my, hole):
+                return False
+        return True
 
     # Dynamically subdivides boundary/hole segments so wall resolution matches target edge length
     def _resample_ring(self, ring: List[int], max_edge_len: float) -> List[int]:
@@ -619,7 +659,12 @@ class PlanarMesher:
                     self._next_element_id += 1
                     break
 
-    def _flip_edges(self, locked_boundary_edges: Set[Tuple[int, int]]) -> None:
+    def _flip_edges(
+        self,
+        locked_boundary_edges: Set[Tuple[int, int]],
+        clean_outer_ring: List[int],
+        hole_rings: List[List[int]],
+    ) -> None:
         def in_circumcircle(id_a: int, id_b: int, id_c: int, id_d: int) -> bool:
             a = self._geom.get_node(id_a)
             b = self._geom.get_node(id_b)
@@ -667,8 +712,14 @@ class PlanarMesher:
 
                     if (
                         self._cross(opp1, shared[0], opp2)
-                        * self._cross(opp1, opp2, shared[1])
+                        - self._cross(opp1, opp2, shared[1])
                         <= 1e-9
+                    ):
+                        continue
+
+                    # Prevent flipping a diagonal across a hole or outside a concave outer boundary
+                    if not self._is_segment_inside_domain(
+                        opp1, opp2, clean_outer_ring, hole_rings
                     ):
                         continue
 
@@ -777,6 +828,10 @@ class PlanarMesher:
                 hole.reverse()
             hole_rings[i] = self._resample_ring(hole, h)
 
+        # Keep clean copies before hole-bridging mutates outer_ring
+        clean_outer_ring = list(outer_ring)
+        clean_hole_rings = [list(hr) for hr in hole_rings]
+
         locked_boundary_edges: Set[Tuple[int, int]] = set()
         boundary_nodes: Set[int] = set()
 
@@ -804,7 +859,7 @@ class PlanarMesher:
 
         # 4. Optional quality optimization
         if config.enable_edge_flipping:
-            self._flip_edges(locked_boundary_edges)
+            self._flip_edges(locked_boundary_edges, clean_outer_ring, clean_hole_rings)
         if config.smoothing_iterations > 0:
             self._smooth_interior_nodes(boundary_nodes, config.smoothing_iterations)
 
