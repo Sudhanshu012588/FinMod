@@ -14,17 +14,12 @@ from app.services.loading_service import apply_loads
 from app.services.visualization_service import create_visualization
 from app.services.solver_service import solver_service
 from app.utils.response_builder import build_analysis_response
-
+from app.Redis_Services.JobServices import GetJobStatus,SubmitJob
 
 router = APIRouter(
     prefix="/api/analysis",
     tags=["FEM Analysis"]
 )
-
-
-# ===================================================
-# 1. SOLVE ANALYSIS
-# ===================================================
 
 @router.post(
     "/run/solve",
@@ -53,29 +48,16 @@ def solve_analysis(request: AnalysisRequest):
         )
 
 
-# ===================================================
-# 2. GENERATE MESH
-# ===================================================
-
 @router.post("/run/mesh")
 def run_analysis(request: AnalysisRequest):
 
+
     try:
-
-        # --------------------------------
-        # 1. Geometry
-        # --------------------------------
-
         geometry_result = build_geometry(request)
 
         geometry = geometry_result["geometry"]
 
         region_id = geometry_result["region_id"]
-
-
-        # --------------------------------
-        # 2. Meshing
-        # --------------------------------
 
         mesh_result = generate_mesh(
             geometry,
@@ -85,21 +67,11 @@ def run_analysis(request: AnalysisRequest):
 
         elements = mesh_result["elements"]
 
-
-        # --------------------------------
-        # 3. Boundary Conditions
-        # --------------------------------
-
         bc = apply_supports(
             geometry,
             elements,
             request.supports
         )
-
-
-        # --------------------------------
-        # 4. Loads
-        # --------------------------------
 
         load_result = apply_loads(
             geometry,
@@ -111,11 +83,6 @@ def run_analysis(request: AnalysisRequest):
         node_to_index = load_result["node_to_index"]
 
         force_vector = load_result["force_vector"]
-
-
-        # --------------------------------
-        # 5. Visualization
-        # --------------------------------
 
         output_dir = Path("outputs")
 
@@ -134,11 +101,6 @@ def run_analysis(request: AnalysisRequest):
             force_vector,
             str(filename)
         )
-
-
-        # --------------------------------
-        # 6. Response
-        # --------------------------------
 
         response = build_analysis_response(
             geometry,
@@ -170,3 +132,14 @@ def run_analysis(request: AnalysisRequest):
             status_code=500,
             detail=str(error)
         )
+
+
+@router.post("/api/example")
+def run_example(req):
+    JobId = SubmitJob(req)
+    return {
+        "JobId":JobId,
+        "Status":"Queued"
+    }
+
+    
