@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { createDefaultFinModProject, buildBackendPayload } from '../data/finmodSchema';
+import {
+  createDefaultFinModProject,
+  buildBackendPayload,
+  validateGeometryHoles,
+  DEFAULT_MESH_ENDPOINT,
+  DEFAULT_SOLVE_ENDPOINT,
+} from '../data/finmodSchema';
 import FinModRibbon from '../components/FinModRibbon';
 import ProjectTreePanel from '../components/ProjectTreePanel';
 import CadViewport from '../components/CadViewport';
@@ -18,17 +24,20 @@ export default function FinModWorkspacePage() {
   const [redoStack, setRedoStack] = useState([]);
 
   const [activeTab, setActiveTab] = useState('geometry');
-  const [activeTool, setActiveTool] = useState('line');
+  const [activeTool, setActiveTool] = useState('rectangle');
   const [draftPoints, setDraftPoints] = useState([]);
   const [statusMessage, setStatusMessage] = useState(
-    'Blank workspace ready. Draw a closed outer region, assign supports/loads, then click Generate Mesh.'
+    'Blank workspace ready. Draw a closed outer region, add optional holes/supports/loads, then Generate Mesh or Run 2D Solver.'
   );
 
   const [viewMode, setViewMode] = useState('2d');
   const [orthoMode, setOrthoMode] = useState(false);
   const [snapMode, setSnapMode] = useState(true);
+
   const [isGeneratingMesh, setIsGeneratingMesh] = useState(false);
+  const [isSolving, setIsSolving] = useState(false);
   const [generatedMesh, setGeneratedMesh] = useState(null);
+  const [solveResult, setSolveResult] = useState(null);
   const [backendError, setBackendError] = useState(null);
 
   const [showLeftTree, setShowLeftTree] = useState(() => window.innerWidth >= 900);
@@ -44,6 +53,7 @@ export default function FinModWorkspacePage() {
       setRedoStack([]);
       setDraftPoints([]);
       setGeneratedMesh(null);
+      setSolveResult(null);
       setBackendError(null);
     }
   }, [projectId]);
@@ -53,6 +63,9 @@ export default function FinModWorkspacePage() {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       setUndoStack((u) => [...u.slice(-29), prev]);
       setRedoStack([]);
+      setGeneratedMesh(null);
+      setSolveResult(null);
+      setBackendError(null);
       return next;
     });
   };
@@ -64,6 +77,8 @@ export default function FinModWorkspacePage() {
     setRedoStack((r) => [...r, project]);
     setProject(previous);
     setDraftPoints([]);
+    setGeneratedMesh(null);
+    setSolveResult(null);
   };
 
   const handleRedo = () => {
@@ -73,9 +88,10 @@ export default function FinModWorkspacePage() {
     setUndoStack((u) => [...u, project]);
     setProject(next);
     setDraftPoints([]);
+    setGeneratedMesh(null);
+    setSolveResult(null);
   };
 
-  // Global AutoCAD-style Keyboard Shortcuts
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
       const tag = document.activeElement?.tagName;
@@ -138,6 +154,7 @@ export default function FinModWorkspacePage() {
     }));
     setDraftPoints([]);
     setGeneratedMesh(null);
+    setSolveResult(null);
     setBackendError(null);
     setStatusMessage('Canvas cleared.');
   };
@@ -154,31 +171,41 @@ export default function FinModWorkspacePage() {
     setHistoryList(nextList);
   };
 
-  // Pure Backend Analysis & Mesh Generation Request (Zero Frontend Calculation)
+  const resolveMeshEndpoint = () => {
+    if (
+      !project.backendEndpoint ||
+      project.backendEndpoint.endsWith('/api/finmod/mesh') ||
+      project.backendEndpoint.endsWith('/api/analysis/run')
+    ) {
+      return DEFAULT_MESH_ENDPOINT;
+    }
+    return project.backendEndpoint;
+  };
+
+  const resolveSolveEndpoint = () => {
+    return project.solveEndpoint || DEFAULT_SOLVE_ENDPOINT;
+  };
+
+  // 1. POST to http://localhost:8000/api/analysis/run/mesh
   const handleGenerateMesh = async () => {
-    const payload = buildBackendPayload(project);
-
-    console.group('FinMod -> Backend /api/analysis/run');
-    console.log('1. Raw project.geometry:', JSON.parse(JSON.stringify(project.geometry)));
-    console.log('2. Exact serialized payload:', JSON.parse(JSON.stringify(payload)));
-    console.groupEnd();
-
-    if (payload.geometry.boundary_loops.length === 0) {
-      const msg =
-        'Draw at least one closed outer region (Rectangle or closed Polyline) before running analysis.';
-      setBackendError(msg);
-      setStatusMessage(msg);
+    const validationErr = validateGeometryHoles(project);
+    if (validationErr) {
+      setBackendError(validationErr);
+      setStatusMessage(validationErr);
       return;
     }
+
+    const payload = buildBackendPayload(project);
+    const endpoint = resolveMeshEndpoint();
+
+    console.group('FinMod -> POST /api/analysis/run/mesh');
+    console.log('Endpoint:', endpoint);
+    console.log('Payload:', JSON.parse(JSON.stringify(payload)));
+    console.groupEnd();
 
     setIsGeneratingMesh(true);
     setBackendError(null);
     handleSave();
-
-    const endpoint =
-      !project.backendEndpoint || project.backendEndpoint.endsWith('/api/finmod/mesh')
-        ? 'http://127.0.0.1:8000/api/analysis/run'
-        : project.backendEndpoint;
 
     try {
       const res = await fetch(endpoint, {
@@ -188,7 +215,7 @@ export default function FinModWorkspacePage() {
       });
 
       const data = await res.json();
-      console.log('3. Backend HTTP status & response:', res.status, data);
+      console.log('Mesh Response:', res.status, data);
 
       if (!res.ok) {
         const detail =
@@ -204,16 +231,91 @@ export default function FinModWorkspacePage() {
       const m = data.mesh || data;
       const edgeLen = m.used_edge_length ?? m.target_mesh_size;
       setStatusMessage(
-        `Analysis complete (${m.node_count ?? m.nodes?.length ?? 0} nodes, ${
+        `Mesh generated (${m.node_count ?? m.nodes?.length ?? 0} nodes, ${
           m.element_count ?? m.elements?.length ?? 0
         } T3 elements${edgeLen != null ? `, edge = ${Number(edgeLen).toFixed(3)} m` : ''}).`
       );
     } catch (err) {
-      console.error('4. Backend request failed:', err);
-      setBackendError(`Backend error (${endpoint}): ${err.message}`);
-      setStatusMessage(`Backend error: ${err.message}`);
+      console.error('Mesh request failed:', err);
+      setBackendError(`Mesh error (${endpoint}): ${err.message}`);
+      setStatusMessage(`Mesh error: ${err.message}`);
     } finally {
       setIsGeneratingMesh(false);
+    }
+  };
+
+  // 2. POST to http://localhost:8000/api/analysis/run/solve
+  const handleRunSolver = async () => {
+    const validationErr = validateGeometryHoles(project);
+    if (validationErr) {
+      setBackendError(validationErr);
+      setStatusMessage(validationErr);
+      return;
+    }
+
+    const payload = buildBackendPayload(project);
+    const endpoint = resolveSolveEndpoint();
+
+    console.group('FinMod -> POST /api/analysis/run/solve');
+    console.log('Endpoint:', endpoint);
+    console.log('Payload:', JSON.parse(JSON.stringify(payload)));
+    console.groupEnd();
+
+    setIsSolving(true);
+    setBackendError(null);
+    handleSave();
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      console.log('Solve Response:', res.status, data);
+
+      if (!res.ok) {
+        const detail =
+          typeof data.detail === 'string'
+            ? data.detail
+            : Array.isArray(data.detail)
+            ? data.detail.map((d) => `${d.loc?.join('.')}: ${d.msg}`).join(' | ')
+            : `HTTP ${res.status}`;
+        throw new Error(detail);
+      }
+
+      if (data.success === false) {
+        throw new Error(data.message || data.analysis_status || '2D Solver reported failure.');
+      }
+
+      setSolveResult(data);
+      if (Array.isArray(data.nodes) && Array.isArray(data.elements)) {
+        setGeneratedMesh((prev) => ({
+          ...(prev || {}),
+          mesh: {
+            ...(prev?.mesh || {}),
+            nodes: data.nodes,
+            elements: data.elements,
+            node_count: data.nodes.length,
+            element_count: data.elements.length,
+            used_edge_length: data.used_edge_length,
+          },
+        }));
+      }
+
+      setStatusMessage(
+        `2D Solve ${data.analysis_status || 'completed'} (${data.nodes?.length ?? 0} nodes, ${
+          data.elements?.length ?? 0
+        } elements, ${data.reactions?.length ?? 0} reactions).`
+      );
+      setActiveTab('post');
+    } catch (err) {
+      console.error('Solve request failed:', err);
+      setBackendError(`Solver error (${endpoint}): ${err.message}`);
+      setStatusMessage(`Solver error: ${err.message}`);
+    } finally {
+      setIsSolving(false);
     }
   };
 
@@ -250,6 +352,8 @@ export default function FinModWorkspacePage() {
         onSave={handleSave}
         onGenerateMesh={handleGenerateMesh}
         isGeneratingMesh={isGeneratingMesh}
+        onRunSolver={handleRunSolver}
+        isSolving={isSolving}
         toggleLeftTree={() => setShowLeftTree((v) => !v)}
         toggleRightInspector={() => setShowRightInspector((v) => !v)}
       />
@@ -275,6 +379,7 @@ export default function FinModWorkspacePage() {
           orthoMode={orthoMode}
           snapMode={snapMode}
           generatedMesh={generatedMesh}
+          solveResult={solveResult}
           backendError={backendError}
         />
 
@@ -284,6 +389,7 @@ export default function FinModWorkspacePage() {
             setProject={commitProjectChange}
             activeTab={activeTab}
             generatedMesh={generatedMesh}
+            solveResult={solveResult}
           />
         )}
       </div>

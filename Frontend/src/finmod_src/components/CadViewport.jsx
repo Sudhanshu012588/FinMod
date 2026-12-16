@@ -1,17 +1,10 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { RotateCcw, Layers, FileImage } from 'lucide-react';
 
-/**
- * Generates collision-free shape IDs so deleting a shape never causes
- * duplicate keys in geometry_service.py's loop_id_map
- */
 function createUniqueShapeId() {
   return Date.now() + Math.floor(Math.random() * 10000);
 }
 
-/**
- * Computes exact circumcircle SVG arc path & geometry from 3 points (p1 -> p2 -> p3)
- */
 function computeThreePointArc(p1, p2, p3) {
   const x1 = p1.x, y1 = p1.y;
   const x2 = p2.x, y2 = p2.y;
@@ -53,6 +46,12 @@ function computeThreePointArc(p1, p2, p3) {
   };
 }
 
+function stressToHeatColor(t) {
+  const clamped = Math.max(0, Math.min(1, t));
+  const hue = (1 - clamped) * 220; // 220 (blue) -> 0 (red)
+  return `hsla(${hue}, 85%, 52%, 0.42)`;
+}
+
 export default function CadViewport({
   project,
   commitProjectChange,
@@ -65,6 +64,7 @@ export default function CadViewport({
   orthoMode,
   snapMode,
   generatedMesh,
+  solveResult,
   backendError,
 }) {
   const svgRef = useRef(null);
@@ -77,11 +77,9 @@ export default function CadViewport({
   const [commandInput, setCommandInput] = useState('');
   const [showBackendSvgView, setShowBackendSvgView] = useState(false);
 
-  // 3D Orbit Camera
   const [orbit, setOrbit] = useState({ yaw: -32, pitch: 24 });
   const dragOriginRef = useRef(null);
 
-  // Tab-key exact coordinate entry
   const [tabEntryActive, setTabEntryActive] = useState(false);
   const [tabX, setTabX] = useState('');
   const [tabY, setTabY] = useState('');
@@ -107,8 +105,8 @@ export default function CadViewport({
     let wx = (sx - ORIGIN_X) / SCALE;
     let wy = (ORIGIN_Y - sy) / SCALE;
 
-    // 1. Endpoint / Node Magnetic Snap
-    if (snapMode && project.geometry.nodes.length > 0) {
+    // Avoid magnetic node snap when placing a circle hole center so holes don't accidentally snap onto outer corners
+    if (snapMode && activeTool !== 'circle' && project.geometry.nodes.length > 0) {
       let closest = null;
       let minDist = 0.18;
       for (const n of project.geometry.nodes) {
@@ -130,7 +128,6 @@ export default function CadViewport({
       wy = Math.round(wy * 4) / 4;
     }
 
-    // 2. Orthogonal 0°/90° Constraint relative to last anchor point
     const lastAnchor = draftPoints[draftPoints.length - 1];
     if (
       orthoMode &&
@@ -191,7 +188,6 @@ export default function CadViewport({
     setDraftPoints([]);
   };
 
-  // Global Tab / Enter / Escape sync
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
@@ -285,7 +281,7 @@ export default function CadViewport({
               location: [pt.x, pt.y],
               force: { fx: 500.0, fy: -1000.0 },
               node_resolution: 'nearest_mesh_node',
-              maximum_snap_distance: 1e-4,
+              maximum_snap_distance: 0.0001,
             },
           ],
         },
@@ -462,13 +458,13 @@ export default function CadViewport({
           {
             id: createUniqueShapeId(),
             type: 'line_support',
-            selection: { start: [p1.x, p1.y], end: [p2.x, p2.y], tolerance: 1e-6 },
-            support_type: 'roller_y',
-            prescribed_displacement: { uy: 0.0 },
+            selection: { start: [p1.x, p1.y], end: [p2.x, p2.y], tolerance: 0.000001 },
+            support_type: 'fixed',
+            prescribed_displacement: { ux: 0.0, uy: 0.0 },
           },
         ],
       }));
-      setCommandLog(`Line roller_y support added from (${p1.x},${p1.y}) to (${p2.x},${p2.y})`);
+      setCommandLog(`Line support added from (${p1.x},${p1.y}) to (${p2.x},${p2.y})`);
     } else if (activeTool === 'line_load') {
       commitProjectChange((prev) => ({
         ...prev,
@@ -478,10 +474,10 @@ export default function CadViewport({
             ...prev.loads.line_loads,
             {
               id: createUniqueShapeId(),
-              selection: { start: [p1.x, p1.y], end: [p2.x, p2.y], tolerance: 1e-6 },
+              selection: { start: [p1.x, p1.y], end: [p2.x, p2.y], tolerance: 0.000001 },
               load_type: 'uniform_line_load',
               qx: 0.0,
-              qy: -1000.0,
+              qy: -10000.0,
               units: 'N/m',
               thickness_already_included: true,
             },
@@ -489,7 +485,7 @@ export default function CadViewport({
         },
       }));
       setCommandLog(
-        `Uniform line load (-1000 N/m) applied along (${p1.x},${p1.y}) → (${p2.x},${p2.y})`
+        `Uniform line load (-10000 N/m) applied along (${p1.x},${p1.y}) → (${p2.x},${p2.y})`
       );
     }
   };
@@ -518,7 +514,6 @@ export default function CadViewport({
     setCommandInput('');
   };
 
-  // Dynamic Live CAD Dimension & Angle Telemetry Calculation
   const activeAnchor = draftPoints[draftPoints.length - 1];
   let liveHud = null;
   if (viewMode === '2d' && activeAnchor) {
@@ -549,7 +544,6 @@ export default function CadViewport({
     };
   }
 
-  // 3D Orbit Projection
   const project3D = (x, y, z = 0) => {
     const yawRad = (orbit.yaw * Math.PI) / 180;
     const pitchRad = (orbit.pitch * Math.PI) / 180;
@@ -562,23 +556,55 @@ export default function CadViewport({
     };
   };
 
-  // Extract Backend Mesh Object cleanly
+  // Prefer solveResult.nodes / elements when solved; otherwise generatedMesh
   const meshData = generatedMesh?.mesh || generatedMesh;
+  const activeNodes = Array.isArray(solveResult?.nodes)
+    ? solveResult.nodes
+    : Array.isArray(meshData?.nodes)
+    ? meshData.nodes
+    : [];
+  const activeElements = Array.isArray(solveResult?.elements)
+    ? solveResult.elements
+    : Array.isArray(meshData?.elements)
+    ? meshData.elements
+    : [];
+
   const backendNodesMap = useMemo(() => {
     const map = new Map();
-    if (Array.isArray(meshData?.nodes)) {
-      meshData.nodes.forEach((n, idx) => {
-        const id = n.id ?? idx;
-        map.set(id, { x: n.x, y: n.y, id });
-      });
-    }
+    activeNodes.forEach((n, idx) => {
+      const id = n.id ?? idx;
+      const ux = n.ux ?? n.dx ?? (Array.isArray(n.displacement) ? n.displacement[0] : 0) ?? 0;
+      const uy = n.uy ?? n.dy ?? (Array.isArray(n.displacement) ? n.displacement[1] : 0) ?? 0;
+      map.set(id, { x: n.x, y: n.y, ux, uy, id });
+    });
     return map;
-  }, [meshData]);
+  }, [activeNodes]);
+
+  // Compute min/max stress across elements for contour coloring
+  const stressRange = useMemo(() => {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const el of activeElements) {
+      const s =
+        el.von_mises ??
+        el.von_mises_stress ??
+        el.stress?.von_mises ??
+        (typeof el.stress === 'number' ? el.stress : null);
+      if (typeof s === 'number' && Number.isFinite(s)) {
+        if (s < min) min = s;
+        if (s > max) max = s;
+      }
+    }
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
+    return { min, max };
+  }, [activeElements]);
 
   const CLOSED_FILL = project.visualization.show_stress_contours
     ? 'rgba(56, 189, 248, 0.14)'
     : 'rgba(148, 163, 184, 0.08)';
   const STROKE_COLOR = '#38bdf8';
+
+  const defScale = Number(project.visualization.deformation_scale ?? 1.0);
 
   return (
     <div
@@ -612,7 +638,9 @@ export default function CadViewport({
         {showBackendSvgView
           ? 'Backend Render · SVG Plot'
           : viewMode === '2d'
-          ? 'Top · 2D CAD + Mesh Overlay'
+          ? solveResult
+            ? `2D FEA Solved · Scale ${defScale}x`
+            : 'Top · 2D CAD + Mesh Overlay'
           : `3D Orbit · Yaw ${Math.round(orbit.yaw)}° Pitch ${Math.round(orbit.pitch)}°`}
         ] · Tool: {activeTool.toUpperCase()}
       </div>
@@ -818,7 +846,7 @@ export default function CadViewport({
             <>
               <rect width="100%" height="100%" fill="url(#cadMajorGrid)" />
 
-              {/* World Origin Axes (AutoCAD UCS Standard) */}
+              {/* World Origin Axes */}
               <line
                 x1={ORIGIN_X}
                 y1={ORIGIN_Y}
@@ -924,11 +952,11 @@ export default function CadViewport({
                 return null;
               })}
 
-              {/* Backend Generated T3 Finite Element Mesh Overlay */}
+              {/* Undeformed T3 Mesh + Optional Stress Contours */}
               {project.visualization.show_mesh &&
-                Array.isArray(meshData?.elements) &&
+                activeElements.length > 0 &&
                 backendNodesMap.size > 0 &&
-                meshData.elements.map((el, idx) => {
+                activeElements.map((el, idx) => {
                   const conn = el.nodes || el.connectivity || el;
                   if (!Array.isArray(conn)) return null;
 
@@ -943,13 +971,27 @@ export default function CadViewport({
                   if (screenVerts.length < 2) return null;
                   const ptsAttr = screenVerts.map((v) => `${v.sx},${v.sy}`).join(' ');
 
+                  let fillColor = 'rgba(56, 189, 248, 0.05)';
+                  if (project.visualization.show_stress_contours && stressRange) {
+                    const s =
+                      el.von_mises ??
+                      el.von_mises_stress ??
+                      el.stress?.von_mises ??
+                      (typeof el.stress === 'number' ? el.stress : null);
+                    if (typeof s === 'number' && Number.isFinite(s)) {
+                      const denom = stressRange.max - stressRange.min;
+                      const t = denom > 1e-12 ? (s - stressRange.min) / denom : 0.5;
+                      fillColor = stressToHeatColor(t);
+                    }
+                  }
+
                   return (
                     <g key={`mesh_el_${el.id ?? idx}`}>
                       <polygon
                         points={ptsAttr}
-                        fill="rgba(56, 189, 248, 0.05)"
-                        stroke="rgba(148, 163, 184, 0.5)"
-                        strokeWidth="1"
+                        fill={fillColor}
+                        stroke="rgba(148, 163, 184, 0.45)"
+                        strokeWidth="0.9"
                       />
                       {project.visualization.show_element_ids && (() => {
                         const cx =
@@ -973,7 +1015,39 @@ export default function CadViewport({
                   );
                 })}
 
-              {/* Backend Mesh Nodes (if show_node_ids is enabled) */}
+              {/* Deformed Mesh Overlay (when solveResult is available & show_deformed_shape is enabled) */}
+              {solveResult &&
+                project.visualization.show_deformed_shape &&
+                activeElements.length > 0 &&
+                backendNodesMap.size > 0 &&
+                activeElements.map((el, idx) => {
+                  const conn = el.nodes || el.connectivity || el;
+                  if (!Array.isArray(conn)) return null;
+
+                  const defVerts = conn
+                    .map((nodeId) => {
+                      const n = backendNodesMap.get(nodeId);
+                      if (!n) return null;
+                      return toScreen(n.x + n.ux * defScale, n.y + n.uy * defScale);
+                    })
+                    .filter(Boolean);
+
+                  if (defVerts.length < 2) return null;
+                  const ptsAttr = defVerts.map((v) => `${v.sx},${v.sy}`).join(' ');
+
+                  return (
+                    <polygon
+                      key={`def_el_${el.id ?? idx}`}
+                      points={ptsAttr}
+                      fill="none"
+                      stroke="#facc15"
+                      strokeWidth="1.1"
+                      strokeOpacity="0.85"
+                    />
+                  );
+                })}
+
+              {/* Backend Mesh Nodes */}
               {project.visualization.show_mesh &&
                 project.visualization.show_node_ids &&
                 Array.from(backendNodesMap.values()).map((n) => {
@@ -1019,6 +1093,36 @@ export default function CadViewport({
                           strokeWidth="2"
                         />
                       )}
+                    </g>
+                  );
+                })}
+
+              {/* Solver Reaction Vectors */}
+              {solveResult &&
+                Array.isArray(solveResult.reactions) &&
+                solveResult.reactions.map((rxn, idx) => {
+                  const n = backendNodesMap.get(rxn.node_id);
+                  if (!n) return null;
+                  const fx = rxn.rx ?? rxn.fx ?? 0;
+                  const fy = rxn.ry ?? rxn.fy ?? 0;
+                  const mag = Math.hypot(fx, fy);
+                  if (mag < 1e-6) return null;
+
+                  const s = toScreen(n.x, n.y);
+                  const ux = fx / mag;
+                  const uy = fy / mag;
+                  const len = 24;
+                  return (
+                    <g key={`rxn_${idx}`}>
+                      <line
+                        x1={s.sx - ux * len}
+                        y1={s.sy + uy * len}
+                        x2={s.sx}
+                        y2={s.sy}
+                        stroke="#34d399"
+                        strokeWidth="2"
+                      />
+                      <circle cx={s.sx} cy={s.sy} r="3" fill="#34d399" />
                     </g>
                   );
                 })}
@@ -1173,7 +1277,7 @@ export default function CadViewport({
                 </>
               )}
 
-              {/* Live Rubber-Band Draft Preview + Dynamic Angle & Distance HUD Above Line */}
+              {/* Live Rubber-Band Draft Preview */}
               {draftPoints.length > 0 && (
                 <g>
                   {activeTool === 'polyline' && draftPoints.length > 1 && (
@@ -1452,14 +1556,16 @@ export default function CadViewport({
         </div>
       )}
 
-      {/* Backend Mesh Status Bar */}
-      {meshData && !backendError && (
+      {/* Backend Mesh / Solver Status Bar */}
+      {(meshData || solveResult) && !backendError && (
         <div
           style={{
             padding: '7px 12px',
-            background: 'rgba(34, 197, 94, 0.12)',
-            borderTop: '1px solid rgba(34, 197, 94, 0.35)',
-            color: '#4ade80',
+            background: solveResult ? 'rgba(56, 189, 248, 0.12)' : 'rgba(34, 197, 94, 0.12)',
+            borderTop: solveResult
+              ? '1px solid rgba(56, 189, 248, 0.35)'
+              : '1px solid rgba(34, 197, 94, 0.35)',
+            color: solveResult ? '#38bdf8' : '#4ade80',
             fontSize: '11.5px',
             fontFamily: 'var(--font-mono)',
             display: 'flex',
@@ -1469,15 +1575,24 @@ export default function CadViewport({
           }}
         >
           <span>
-            MESH GENERATED · Nodes: {meshData.node_count ?? meshData.nodes?.length ?? 0} · Elements
-            (T3): {meshData.element_count ?? meshData.elements?.length ?? 0}
-            {(meshData.used_edge_length ?? meshData.target_mesh_size) != null
-              ? ` · edge = ${Number(meshData.used_edge_length ?? meshData.target_mesh_size).toFixed(3)} m`
-              : ''}
+            {solveResult
+              ? `2D SOLVED (${solveResult.analysis_status}) · Nodes: ${
+                  solveResult.nodes?.length ?? 0
+                } · Elements: ${solveResult.elements?.length ?? 0} · edge = ${Number(
+                  solveResult.used_edge_length ?? meshData?.used_edge_length ?? 0
+                ).toFixed(3)} m`
+              : `MESH GENERATED · Nodes: ${
+                  meshData.node_count ?? meshData.nodes?.length ?? 0
+                } · Elements (T3): ${
+                  meshData.element_count ?? meshData.elements?.length ?? 0
+                } · edge = ${Number(
+                  meshData.used_edge_length ?? meshData.target_mesh_size ?? 0
+                ).toFixed(3)} m`}
           </span>
           <span>
-            Supports: {generatedMesh.supports?.length ?? 0} · DOFs:{' '}
-            {generatedMesh.force_vector?.length ?? 0}
+            {solveResult
+              ? `Reactions: ${solveResult.reactions?.length ?? 0}`
+              : `Supports: ${generatedMesh?.supports?.length ?? 0}`}
           </span>
         </div>
       )}

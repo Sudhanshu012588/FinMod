@@ -1,5 +1,5 @@
 /**
- * Point-in-polygon ray-casting test to detect whether a shape lies inside the outer boundary
+ * Point-in-polygon ray-casting test to detect whether a point lies inside a polygon
  */
 function isPointInsidePolygon(pt, polygon) {
   let inside = false;
@@ -15,6 +15,34 @@ function isPointInsidePolygon(pt, polygon) {
   return inside;
 }
 
+/**
+ * Minimum distance from point P to segment AB
+ */
+function distancePointToSegment(p, a, b) {
+  const vx = b.x - a.x;
+  const vy = b.y - a.y;
+  const wx = p.x - a.x;
+  const wy = p.y - a.y;
+  const lenSq = vx * vx + vy * vy;
+  const t = lenSq > 1e-12 ? Math.max(0, Math.min(1, (wx * vx + wy * vy) / lenSq)) : 0;
+  const projX = a.x + t * vx;
+  const projY = a.y + t * vy;
+  return Math.hypot(p.x - projX, p.y - projY);
+}
+
+/**
+ * Validates that a point lies strictly inside the outer polygon with clearance margin
+ */
+function isStrictlyInsideOuter(pt, outerVerts, clearance = 1e-3) {
+  if (!isPointInsidePolygon(pt, outerVerts)) return false;
+  for (let i = 0; i < outerVerts.length; i++) {
+    const a = outerVerts[i];
+    const b = outerVerts[(i + 1) % outerVerts.length];
+    if (distancePointToSegment(pt, a, b) <= clearance) return false;
+  }
+  return true;
+}
+
 function polygonSignedArea(pts) {
   let area = 0;
   for (let i = 0; i < pts.length; i++) {
@@ -24,12 +52,16 @@ function polygonSignedArea(pts) {
   return area / 2;
 }
 
+export const DEFAULT_MESH_ENDPOINT = 'http://localhost:8000/api/analysis/run/mesh';
+export const DEFAULT_SOLVE_ENDPOINT = 'http://localhost:8000/api/analysis/run/solve';
+
 export function createDefaultFinModProject(name = 'Untitled_Model') {
   return {
     id: `proj_${Date.now()}`,
     name,
     updatedAt: new Date().toISOString(),
-    backendEndpoint: 'http://127.0.0.1:8000/api/analysis/run',
+    backendEndpoint: DEFAULT_MESH_ENDPOINT,
+    solveEndpoint: DEFAULT_SOLVE_ENDPOINT,
     geometry: {
       nodes: [],
       shapes: [],
@@ -80,7 +112,7 @@ export function createDefaultFinModProject(name = 'Untitled_Model') {
       show_boundary_conditions: true,
       show_load_vectors: true,
       show_deformed_shape: true,
-      deformation_scale: 1.0,
+      deformation_scale: 100.0,
       show_stress_contours: true,
       show_strain_contours: true,
     },
@@ -97,7 +129,73 @@ export function createDefaultFinModProject(name = 'Untitled_Model') {
 }
 
 /**
- * Builds strict JSON payload matching Backend/app/schemas/analysis_schemas.py (extra="forbid")
+ * Validates that all circular and polygonal holes lie strictly inside the outer boundary
+ */
+export function validateGeometryHoles(project) {
+  const closedPolygons = [];
+  const circularHoles = [];
+
+  for (const s of project.geometry.shapes) {
+    if ((s.type === 'rectangle' || s.type === 'polyline') && s.closed && s.points?.length >= 3) {
+      const verts = s.points.map((p) => ({ x: Number(p.x), y: Number(p.y) }));
+      closedPolygons.push({
+        id: s.id,
+        isHoleExplicit: typeof s.isHole === 'boolean' ? s.isHole : null,
+        vertices: verts,
+        area: Math.abs(polygonSignedArea(verts)),
+      });
+    } else if (s.type === 'circle' && s.radius > 0) {
+      circularHoles.push({
+        id: s.id,
+        center: { x: Number(s.center.x), y: Number(s.center.y) },
+        radius: Number(s.radius),
+        segments: 32,
+      });
+    }
+  }
+
+  if (closedPolygons.length === 0) {
+    return 'Draw at least one closed outer region (Rectangle or closed Polyline) first.';
+  }
+
+  const explicitOuter = closedPolygons.find((p) => p.isHoleExplicit === false);
+  const sortedByArea = [...closedPolygons].sort((a, b) => b.area - a.area);
+  const outerPoly = explicitOuter || sortedByArea[0];
+
+  for (const ch of circularHoles) {
+    for (let i = 0; i < 32; i++) {
+      const theta = (i / 32) * 2 * Math.PI;
+      const pt = {
+        x: ch.center.x + ch.radius * Math.cos(theta),
+        y: ch.center.y + ch.radius * Math.sin(theta),
+      };
+      if (!isStrictlyInsideOuter(pt, outerPoly.vertices)) {
+        return `Circular hole at (${ch.center.x}, ${ch.center.y}) with r=${ch.radius} m touches or crosses the outer boundary. Move it strictly inside.`;
+      }
+    }
+  }
+
+  for (const poly of closedPolygons) {
+    if (poly.id === outerPoly.id) continue;
+    const isHole =
+      poly.isHoleExplicit !== null
+        ? poly.isHoleExplicit
+        : isPointInsidePolygon(poly.vertices[0], outerPoly.vertices);
+
+    if (isHole) {
+      for (const v of poly.vertices) {
+        if (!isStrictlyInsideOuter(v, outerPoly.vertices)) {
+          return `Polygonal hole vertex (${v.x}, ${v.y}) touches or crosses the outer boundary. Keep all hole vertices strictly inside.`;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Builds the exact JSON payload shared by both /api/analysis/run/mesh and /api/analysis/run/solve
  */
 export function buildBackendPayload(project) {
   const closedPolygons = [];
@@ -122,12 +220,11 @@ export function buildBackendPayload(project) {
     }
   }
 
-  // Pick explicit outer boundary (isHole === false) first, otherwise largest closed polygon
   const explicitOuter = closedPolygons.find((p) => p.isHoleExplicit === false);
   const sortedByArea = [...closedPolygons].sort((a, b) => b.area - a.area);
   const outerPoly = explicitOuter || sortedByArea[0];
 
-  const boundary_loops = closedPolygons.map((poly) => {
+  const boundary_loops = closedPolygons.map((poly, idx) => {
     const isHole =
       poly.isHoleExplicit !== null
         ? poly.isHoleExplicit
@@ -136,11 +233,18 @@ export function buildBackendPayload(project) {
         : false;
 
     return {
-      id: poly.id,
+      id: idx,
       is_hole: isHole,
       vertices: poly.vertices,
     };
   });
+
+  const normalizedCircularHoles = circularHoles.map((ch, idx) => ({
+    id: boundary_loops.length + idx,
+    center: ch.center,
+    radius: ch.radius,
+    segments: ch.segments,
+  }));
 
   // Track exact 0-based node_id order created by geometry_service.py (geo.add_node)
   const orderedGeoNodes = [];
@@ -161,37 +265,37 @@ export function buildBackendPayload(project) {
 
       if (matchedNode) {
         return {
-          id: bc.id ?? idx + 1,
+          id: idx,
           type: 'node_support',
           node_id: matchedNode.id,
           support_type: bc.support_type || 'pinned',
-          tolerance: 1e-6,
+          tolerance: 0.000001,
         };
       }
 
       return {
-        id: bc.id ?? idx + 1,
+        id: idx,
         type: 'line_support',
         start: { x: px, y: py },
         end: { x: px, y: py },
         support_type: bc.support_type || 'pinned',
-        tolerance: 1e-4,
+        tolerance: 0.0001,
       };
     }
 
     return {
-      id: bc.id ?? idx + 1,
+      id: idx,
       type: 'line_support',
       start: { x: Number(bc.selection.start[0]), y: Number(bc.selection.start[1]) },
       end: { x: Number(bc.selection.end[0]), y: Number(bc.selection.end[1]) },
-      support_type: bc.support_type || 'roller_y',
-      tolerance: Number(bc.selection.tolerance ?? 1e-6),
+      support_type: bc.support_type || 'fixed',
+      tolerance: Number(bc.selection.tolerance ?? 0.000001),
     };
   });
 
   // Flatten point_loads, line_loads, and nodal_loads into LoadInput[]
   const loads = [];
-  let loadCounter = 1;
+  let loadCounter = 0;
 
   for (const pl of project.loads?.point_loads || []) {
     loads.push({
@@ -201,7 +305,7 @@ export function buildBackendPayload(project) {
       fx: Number(pl.force?.fx ?? 0),
       fy: Number(pl.force?.fy ?? 0),
       maximum_snap_distance:
-        pl.maximum_snap_distance != null ? Number(pl.maximum_snap_distance) : 1e-4,
+        pl.maximum_snap_distance != null ? Number(pl.maximum_snap_distance) : 0.0001,
     });
   }
 
@@ -229,7 +333,7 @@ export function buildBackendPayload(project) {
   return {
     geometry: {
       boundary_loops,
-      circular_holes: circularHoles,
+      circular_holes: normalizedCircularHoles,
     },
     material: {
       young_modulus: Number(project.material?.young_modulus ?? 210000000000),
@@ -248,6 +352,5 @@ export function buildBackendPayload(project) {
       ax: Number(project.loads?.body_acceleration?.ax ?? 0.0),
       ay: Number(project.loads?.body_acceleration?.ay ?? 0.0),
     },
-    visualization: project.visualization || {},
   };
 }

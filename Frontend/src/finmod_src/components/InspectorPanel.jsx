@@ -1,8 +1,18 @@
 import React, { useState } from 'react';
 import { Trash2, Plus, Code2, Copy, Check } from 'lucide-react';
-import { buildBackendPayload } from '../data/finmodSchema';
+import {
+  buildBackendPayload,
+  DEFAULT_MESH_ENDPOINT,
+  DEFAULT_SOLVE_ENDPOINT,
+} from '../data/finmodSchema';
 
-export default function InspectorPanel({ project, setProject, activeTab, generatedMesh }) {
+export default function InspectorPanel({
+  project,
+  setProject,
+  activeTab,
+  generatedMesh,
+  solveResult,
+}) {
   const [copiedJson, setCopiedJson] = useState(false);
 
   const toggleFlag = (section, key) => {
@@ -218,10 +228,14 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
     });
   };
 
-  const activeEndpoint =
-    !project.backendEndpoint || project.backendEndpoint.endsWith('/api/finmod/mesh')
-      ? 'http://127.0.0.1:8000/api/analysis/run'
+  const activeMeshEndpoint =
+    !project.backendEndpoint ||
+    project.backendEndpoint.endsWith('/api/finmod/mesh') ||
+    project.backendEndpoint.endsWith('/api/analysis/run')
+      ? DEFAULT_MESH_ENDPOINT
       : project.backendEndpoint;
+
+  const activeSolveEndpoint = project.solveEndpoint || DEFAULT_SOLVE_ENDPOINT;
 
   const polygonHoles = project.geometry.shapes.filter(
     (s) => (s.type === 'rectangle' || s.type === 'polyline') && s.closed && s.isHole
@@ -258,21 +272,20 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
           {activeTab.toUpperCase()} INSPECTOR
         </span>
         <span className="mono-tag" style={{ color: '#71717a', fontSize: '10px' }}>
-          STRICT SCHEMA
+          MESH + 2D SOLVER
         </span>
       </div>
 
       {/* 1. GEOMETRY TAB */}
       {activeTab === 'geometry' && (
         <div style={{ display: 'grid', gap: '12px' }}>
-          {/* Drawn Entities */}
           <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <span>Drawn Entities ({project.geometry.shapes.length})</span>
             </div>
             {project.geometry.shapes.length === 0 ? (
               <div style={{ color: '#71717a', fontSize: '11.5px' }}>
-                Draw a closed Rectangle or Polyline as the outer boundary, then add Circular or Polygonal holes below.
+                Draw a closed Rectangle or Polyline as the outer boundary, then add Circular or Polygonal holes strictly inside it.
               </div>
             ) : (
               <div style={{ display: 'grid', gap: '6px' }}>
@@ -477,7 +490,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
 
             {project.geometry.shapes.filter((s) => s.type === 'circle').length === 0 ? (
               <div style={{ color: '#71717a', fontSize: '11px' }}>
-                Click &ldquo;+ Add Circle Hole&rdquo; or use the Circle tool inside an outer boundary to place a circular cutout.
+                Click &ldquo;+ Add Circle Hole&rdquo; or use the Circle tool strictly inside an outer boundary.
               </div>
             ) : (
               project.geometry.shapes
@@ -584,35 +597,6 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
                   </div>
                 ))
             )}
-          </div>
-
-          {/* Drafted Vertices */}
-          <div style={cardStyle}>
-            <div style={sectionHeaderStyle}>
-              <span>Vertices ({project.geometry.nodes.length})</span>
-            </div>
-            <div style={{ maxHeight: '140px', overflowY: 'auto', display: 'grid', gap: '4px' }}>
-              {project.geometry.nodes.map((n) => (
-                <div
-                  key={n.id}
-                  style={{
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '11px',
-                    color: '#a1a1aa',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    padding: '3px 6px',
-                    background: '#111215',
-                    borderRadius: '3px',
-                  }}
-                >
-                  <span>V{n.id}</span>
-                  <span>
-                    ({n.x.toFixed(3)}, {n.y.toFixed(3)})
-                  </span>
-                </div>
-              ))}
-            </div>
           </div>
         </div>
       )}
@@ -780,7 +764,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
                 <label style={labelStyle}>
                   support_type
                   <select
-                    value={bc.support_type || 'pinned'}
+                    value={bc.support_type || 'fixed'}
                     onChange={(e) => updateSupportType(bc.id, e.target.value)}
                     style={inputStyle}
                   >
@@ -840,16 +824,6 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
                     />
                   </label>
                 </div>
-                <label style={labelStyle}>
-                  maximum_snap_distance (m)
-                  <input
-                    type="number"
-                    step="1e-4"
-                    value={pl.maximum_snap_distance}
-                    onChange={(e) => updatePointLoad(pl.id, 'maximum_snap_distance', e.target.value)}
-                    style={inputStyle}
-                  />
-                </label>
               </div>
             ))}
           </div>
@@ -972,7 +946,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
                 ay
                 <input
                   type="number"
-                  step="0.1"
+                  step="0.01"
                   value={project.loads.body_acceleration.ay}
                   onChange={(e) =>
                     setProject((prev) => ({
@@ -1037,32 +1011,116 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
         </div>
       )}
 
-      {/* 5. POST-PROCESSING TAB */}
+      {/* 5. POST-PROCESSING TAB (Shows 2D Solver Summary, Reactions & Flags) */}
       {activeTab === 'post' && (
-        <div style={cardStyle}>
-          <div style={sectionHeaderStyle}>
-            <span>Post-Processing Flags</span>
-          </div>
-          <div style={{ display: 'grid', gap: '8px' }}>
-            {Object.keys(project.post_processing).map((key) => (
-              <label
-                key={key}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: '11px',
-                }}
-              >
-                <span>{key}</span>
-                <input
-                  type="checkbox"
-                  checked={project.post_processing[key]}
-                  onChange={() => toggleFlag('post_processing', key)}
-                />
-              </label>
-            ))}
+        <div style={{ display: 'grid', gap: '12px' }}>
+          {solveResult && (
+            <div style={cardStyle}>
+              <div style={sectionHeaderStyle}>
+                <span style={{ color: '#38bdf8' }}>
+                  2D Solver Results ({solveResult.analysis_status})
+                </span>
+              </div>
+
+              <div style={monoDetailStyle}>
+                success: {String(solveResult.success)}
+                <br />
+                nodes: {solveResult.nodes?.length ?? 0}
+                <br />
+                elements: {solveResult.elements?.length ?? 0}
+                <br />
+                reactions: {solveResult.reactions?.length ?? 0}
+                <br />
+                used_edge_length: {solveResult.used_edge_length ?? '—'} m
+              </div>
+
+              {solveResult.summary && Object.keys(solveResult.summary).length > 0 && (
+                <details open>
+                  <summary
+                    style={{
+                      cursor: 'pointer',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '10.5px',
+                      color: '#4ade80',
+                    }}
+                  >
+                    Solver Summary
+                  </summary>
+                  <pre
+                    style={{
+                      marginTop: '6px',
+                      maxHeight: '140px',
+                      overflow: 'auto',
+                      padding: '6px',
+                      background: '#111215',
+                      borderRadius: '4px',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '10px',
+                      color: '#d4d4d8',
+                    }}
+                  >
+                    {JSON.stringify(solveResult.summary, null, 2)}
+                  </pre>
+                </details>
+              )}
+
+              {Array.isArray(solveResult.reactions) && solveResult.reactions.length > 0 && (
+                <details>
+                  <summary
+                    style={{
+                      cursor: 'pointer',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '10.5px',
+                      color: '#fbbf24',
+                    }}
+                  >
+                    Support Reactions ({solveResult.reactions.length})
+                  </summary>
+                  <pre
+                    style={{
+                      marginTop: '6px',
+                      maxHeight: '140px',
+                      overflow: 'auto',
+                      padding: '6px',
+                      background: '#111215',
+                      borderRadius: '4px',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '10px',
+                      color: '#d4d4d8',
+                    }}
+                  >
+                    {JSON.stringify(solveResult.reactions, null, 2)}
+                  </pre>
+                </details>
+              )}
+            </div>
+          )}
+
+          <div style={cardStyle}>
+            <div style={sectionHeaderStyle}>
+              <span>Post-Processing Flags</span>
+            </div>
+            <div style={{ display: 'grid', gap: '8px' }}>
+              {Object.keys(project.post_processing).map((key) => (
+                <label
+                  key={key}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: '11px',
+                  }}
+                >
+                  <span>{key}</span>
+                  <input
+                    type="checkbox"
+                    checked={project.post_processing[key]}
+                    onChange={() => toggleFlag('post_processing', key)}
+                  />
+                </label>
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -1100,7 +1158,7 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
               deformation_scale
               <input
                 type="number"
-                step="0.5"
+                step="10"
                 value={project.visualization.deformation_scale}
                 onChange={(e) =>
                   setProject((prev) => ({
@@ -1179,69 +1237,11 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
         </div>
       )}
 
-      {/* Backend Mesh & Matrix Response Summary */}
-      {generatedMesh?.mesh && (
-        <div style={cardStyle}>
-          <div style={sectionHeaderStyle}>
-            <span style={{ color: '#4ade80' }}>Backend Analysis Output</span>
-            <span className="mono-tag" style={{ fontSize: '10px', color: '#9ca3af' }}>
-              h ={' '}
-              {(
-                generatedMesh.mesh.used_edge_length ??
-                generatedMesh.mesh.target_mesh_size ??
-                0
-              ).toFixed(3)}{' '}
-              m
-            </span>
-          </div>
-
-          <div style={monoDetailStyle}>
-            node_count: {generatedMesh.mesh.node_count}
-            <br />
-            element_count: {generatedMesh.mesh.element_count} (T3)
-            <br />
-            resolved_supports: {generatedMesh.supports?.length ?? 0}
-            <br />
-            force_vector_dofs: {generatedMesh.force_vector?.length ?? 0}
-          </div>
-
-          {Array.isArray(generatedMesh.force_vector) && (
-            <details style={{ marginTop: '4px' }}>
-              <summary
-                style={{
-                  cursor: 'pointer',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: '10.5px',
-                  color: '#38bdf8',
-                }}
-              >
-                Inspect Global Force Vector [F]
-              </summary>
-              <pre
-                style={{
-                  marginTop: '6px',
-                  maxHeight: '110px',
-                  overflow: 'auto',
-                  padding: '6px',
-                  background: '#111215',
-                  borderRadius: '4px',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: '10px',
-                  color: '#d4d4d8',
-                }}
-              >
-                {JSON.stringify(generatedMesh.force_vector, null, 2)}
-              </pre>
-            </details>
-          )}
-        </div>
-      )}
-
-      {/* Backend Endpoint & Live JSON Payload Inspector */}
+      {/* Backend Endpoints & Live JSON Payload Inspector */}
       <div style={{ ...cardStyle, marginTop: 'auto' }}>
         <div style={sectionHeaderStyle}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-            <Code2 size={13} color="#38bdf8" /> Analysis Endpoint
+            <Code2 size={13} color="#38bdf8" /> API Endpoints
           </span>
           <button
             type="button"
@@ -1260,12 +1260,25 @@ export default function InspectorPanel({ project, setProject, activeTab, generat
           </button>
         </div>
 
-        <input
-          type="text"
-          value={activeEndpoint}
-          onChange={(e) => setProject((prev) => ({ ...prev, backendEndpoint: e.target.value }))}
-          style={{ ...inputStyle, fontSize: '11px', marginBottom: '8px' }}
-        />
+        <label style={labelStyle}>
+          Mesh URL
+          <input
+            type="text"
+            value={activeMeshEndpoint}
+            onChange={(e) => setProject((prev) => ({ ...prev, backendEndpoint: e.target.value }))}
+            style={{ ...inputStyle, fontSize: '10.5px' }}
+          />
+        </label>
+
+        <label style={labelStyle}>
+          2D Solver URL
+          <input
+            type="text"
+            value={activeSolveEndpoint}
+            onChange={(e) => setProject((prev) => ({ ...prev, solveEndpoint: e.target.value }))}
+            style={{ ...inputStyle, fontSize: '10.5px', marginBottom: '4px' }}
+          />
+        </label>
 
         <pre
           style={{
