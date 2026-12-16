@@ -1,10 +1,13 @@
+import os
 from fastapi import FastAPI
 import multiprocessing
 import uuid
 from fastapi.middleware.cors import CORSMiddleware
 from app.Controllers.analysis_controller import router
+from supabase import create_client, Client
+from dotenv import load_dotenv
 
-
+load_dotenv()
 app = FastAPI(
     title="FinMod FEM Backend",
     description="Finite Element Modelling and Analysis API",
@@ -24,7 +27,13 @@ app.add_middleware(
 )
 
 app.include_router(router)
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
+supabase: Client = create_client(
+    SUPABASE_URL,
+    SUPABASE_KEY
+)
 
 @app.get("/")
 def home():
@@ -34,6 +43,12 @@ def home():
         "message": "FinMod FEM Backend is running."
     }
 
+# @app.post("/api/example")
+# def example(req:dict):
+#     print("req->",req)
+#     response = supabase.table("users").insert({"username":req["username"],
+#                                                "email":req["email"]}).execute()
+#     return response
 
 @app.get("/health")
 def health():

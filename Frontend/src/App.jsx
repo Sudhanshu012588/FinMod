@@ -8,7 +8,7 @@ import Footer from './components/Footer';
 import HomePage from './pages/HomePage';
 import ServicePage from './pages/ServicePage';
 import OurWorkPage from './pages/OurWorkPage';
-
+import {AuthPage} from "./pages/AuthPage.tsx"
 import { getFinModRoutes } from './finmod_src/routes';
 
 function LayoutShell() {
@@ -33,6 +33,7 @@ function LayoutShell() {
           <Route path="/our-work" element={<OurWorkPage />} />
           {getFinModRoutes()}
           <Route path="/services/:slug" element={<ServicePage />} />
+          <Route path='/auth' element={<AuthPage/>}/>
         </Routes>
       </main>
 

@@ -1,7 +1,8 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-
+import { useNavigate } from 'react-router-dom';
 export default function Navbar({ onOpenDrawer }) {
+  const navigator = useNavigate();
   return (
     <header
       style={{
@@ -53,7 +54,10 @@ export default function Navbar({ onOpenDrawer }) {
           />
           CipherLabs
         </Link>
-
+            <button onClick={()=>navigator("/auth")}
+            className="px-5 py-2 text-sm font-medium border-b-2 border-transparent hover:border-b-2 hover:border-blue-500 transition-colors duration-200">
+            Sign Up
+          </button>
         {/* Right: Three-Line Menu Button (No top-bar service clutter) */}
         <button
           aria-label="Open navigation menu"
