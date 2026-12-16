@@ -16,22 +16,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onBackToHome }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>('');
 
-  const handleGoogleSignIn = async () => {
-    setLoading(true);
-    setError('');
+    const handleGoogleSignIn = async () => {
+        setLoading(true);
+        setError('');
 
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: `${window.location.origin}/`,
-      },
-    });
+        const { error } = await supabase.auth.signInWithOAuth({
+            provider: 'google',
+            options: {
+                redirectTo: `${window.location.origin}/`,
+            },
+        });
 
-    if (error) {
-      setError(error.message);
-      setLoading(false);
-    }
-  };
+        if (error) {
+            setError(error.message);
+            setLoading(false);
+        }
+    };
 
   return (
     <div className="min-h-screen bg-white text-[#141414] flex flex-col selection:bg-blue-600 selection:text-white">
