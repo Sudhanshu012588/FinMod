@@ -1,7 +1,7 @@
 import React from 'react';
 import { Route } from 'react-router-dom';
-import FinModHubPage from './pages/FinModHubPage';
-import FinModWorkspacePage from './pages/FinModWorkspacePage';
+import FinModHubPage from '../../../Frontend/src/finmod_src/pages/FinModHubPage';
+import FinModWorkspacePage from '../../../Frontend/src/finmod_src/pages/FinModWorkspacePage';
 
 export function getFinModRoutes() {
   return (

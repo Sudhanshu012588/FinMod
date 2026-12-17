@@ -12,8 +12,8 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { useAuth } from '../hooks/useAuth';
 
+import { useAuth } from '../hooks/useAuth';
 const SERVICES = [
   { name: '2D / 3D FEM solver', route: '/FinMod', Icon: Cpu },
   { name: 'Parametric CAD and mesher', route: '/parametric-cad', Icon: Box },
@@ -30,10 +30,10 @@ const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2';
 
 export const Navbar: React.FC = () => {
-  const { user, loading, signOut } = useAuth();
-
   const navigate = useNavigate();
   const { pathname } = useLocation();
+
+  const { user, loading, signOut } = useAuth();
 
   const [menu, setMenu] = useState<'tools' | 'mobile' | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -43,10 +43,12 @@ export const Navbar: React.FC = () => {
   const isActive = (route: string) =>
     pathname === route || pathname.startsWith(`${route}/`);
 
+  // Close menus when navigating
   useEffect(() => {
     setMenu(null);
   }, [pathname]);
 
+  // Close menus when clicking outside or pressing Escape
   useEffect(() => {
     const handleClick = (e: PointerEvent) => {
       if (!headerRef.current?.contains(e.target as Node)) {
@@ -67,13 +69,19 @@ export const Navbar: React.FC = () => {
     };
   }, []);
 
+  // Authentication
   const handleSignOut = async () => {
     try {
       setSigningOut(true);
+
       await signOut();
+
+      setMenu(null);
       navigate('/', { replace: true });
+
     } catch (error) {
       console.error('Sign out failed:', error);
+
     } finally {
       setSigningOut(false);
     }
@@ -88,12 +96,15 @@ export const Navbar: React.FC = () => {
     navigate(route);
   };
 
+  // Service navigation buttons
   const services = SERVICES.map(({ name, route, Icon }) => (
     <button
       key={route}
       onClick={() => navigateTo(route)}
       className={`flex w-full items-center gap-3 rounded-lg p-3 text-left transition-colors ${focusRing} ${
-        isActive(route) ? 'bg-blue-50 text-blue-700' : 'hover:bg-slate-100'
+        isActive(route)
+          ? 'bg-blue-50 text-blue-700'
+          : 'hover:bg-slate-100'
       }`}
     >
       <Icon size={18} className="shrink-0" />
@@ -106,6 +117,7 @@ export const Navbar: React.FC = () => {
     </button>
   ));
 
+  // General navigation links
   const links = LINKS.map(({ label, route }) => (
     <button
       key={route}
@@ -120,6 +132,7 @@ export const Navbar: React.FC = () => {
     </button>
   ));
 
+  // Authentication button
   const authButton = loading ? (
     <div className="h-9 w-24 animate-pulse rounded-lg bg-slate-100" />
   ) : user ? (
@@ -133,6 +146,7 @@ export const Navbar: React.FC = () => {
       ) : (
         <LogOut size={15} />
       )}
+
       {signingOut ? 'Signing out...' : 'Sign out'}
     </button>
   ) : (
@@ -174,7 +188,7 @@ export const Navbar: React.FC = () => {
         {/* Desktop Navigation */}
         <nav className="hidden items-center gap-7 md:flex">
 
-          {/* Services */}
+          {/* Services Dropdown */}
           <div className="relative">
             <button
               onClick={() => toggleMenu('tools')}
@@ -214,9 +228,14 @@ export const Navbar: React.FC = () => {
         <button
           onClick={() => toggleMenu('mobile')}
           aria-label="Toggle navigation"
+          aria-expanded={menu === 'mobile'}
           className={`ml-auto rounded-lg border border-slate-200 p-2 md:hidden ${focusRing}`}
         >
-          {menu === 'mobile' ? <X size={18} /> : <Menu size={18} />}
+          {menu === 'mobile' ? (
+            <X size={18} />
+          ) : (
+            <Menu size={18} />
+          )}
         </button>
       </div>
 
