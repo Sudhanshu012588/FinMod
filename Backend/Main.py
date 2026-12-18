@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.Controllers.analysis_controller import router
 from supabase import create_client, Client
 from dotenv import load_dotenv
-
+from app.Controllers.Project_controller import Router as ProjectRouter
 load_dotenv()
 app = FastAPI(
     title="FinMod FEM Backend",
@@ -26,7 +26,6 @@ app.add_middleware(
     allow_headers=["*"]
 )
 
-app.include_router(router)
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
@@ -34,6 +33,10 @@ supabase: Client = create_client(
     SUPABASE_URL,
     SUPABASE_KEY
 )
+
+app.include_router(router)
+
+app.include_router(ProjectRouter)
 
 @app.get("/")
 def home():
