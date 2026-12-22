@@ -1,179 +1,190 @@
 import React, { useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import {
-  AlertCircle,
-  Loader2,
-  ShieldCheck,
-  Terminal,
-  ArrowLeft,
-} from 'lucide-react';
 
-interface AuthPageProps {
-  onBackToHome?: () => void;
-}
-
-export const AuthPage: React.FC<AuthPageProps> = ({ onBackToHome }) => {
+export function AuthPage() {
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string>('');
+  const [oauthLoading, setOauthLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
-  const handleGoogleSignIn = async () => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setMessage(null);
     setLoading(true);
-    setError('');
 
-    const redirectParam = new URLSearchParams(window.location.search).get('redirect') || '/';
-    const safeRedirect = redirectParam.startsWith('/') ? redirectParam : '/';
-
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: `${window.location.origin}${safeRedirect}`,
-      },
-    });
-
-    if (error) {
-      setError(error.message);
+    try {
+      if (mode === 'signin') {
+        const { error: err } = await supabase.auth.signInWithPassword({ email, password });
+        if (err) throw err;
+      } else {
+        const { error: err } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: { full_name: fullName.trim() } },
+        });
+        if (err) throw err;
+        setMessage('Account created. Check your email to confirm, then sign in.');
+        setMode('signin');
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Authentication failed.');
+    } finally {
       setLoading(false);
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setError(null);
+    setOauthLoading(true);
+    try {
+      const { error: err } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: `${window.location.origin}/projects` },
+      });
+      if (err) throw err;
+    } catch (err: any) {
+      setError(err?.message || 'Google sign-in failed.');
+      setOauthLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    if (!email.trim()) {
+      setError('Enter your email address first.');
+      return;
+    }
+    setError(null);
+    setMessage(null);
+    const { error: err } = await supabase.auth.resetPasswordForEmail(email.trim());
+    if (err) setError(err.message);
+    else setMessage('Password reset link sent to your email.');
+  };
+
   return (
-    <div className="min-h-screen bg-white text-[#141414] flex flex-col selection:bg-blue-600 selection:text-white">
-      {/* Top Navigation Bar */}
-      <header className="w-full border-b border-neutral-200/80 px-6 md:px-12 h-16 flex items-center justify-between">
+    <div className="min-h-screen w-full bg-[#F8F9FB] flex items-center justify-center px-4 py-10">
+      <div className="w-full max-w-[420px] bg-white border border-[#E2E8F0] rounded-xl shadow-[0_8px_30px_rgba(0,0,0,0.04)] p-8 sm:p-10">
+        <p className="text-sm text-slate-400 mb-1.5">
+          {mode === 'signin' ? 'Please enter your details' : 'Create your account'}
+        </p>
+        <h1 className="text-[28px] font-bold tracking-tight text-slate-900 mb-7">
+          {mode === 'signin' ? 'Welcome back' : 'Get started'}
+        </h1>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {mode === 'signup' && (
+            <input
+              type="text"
+              required
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="Full name"
+              className="w-full h-11 px-3.5 rounded-lg border border-[#E2E8F0] text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2B70FA]"
+            />
+          )}
+
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="Email address"
+            className="w-full h-11 px-3.5 rounded-lg border border-[#E2E8F0] text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2B70FA]"
+          />
+
+          <input
+            type="password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Password"
+            className="w-full h-11 px-3.5 rounded-lg border border-[#E2E8F0] text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#2B70FA]"
+          />
+
+          {mode === 'signin' && (
+            <div className="flex items-center justify-between pt-0.5 pb-1">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(e) => setRemember(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-[#2B70FA] focus:ring-[#2B70FA]"
+                />
+                Remember for 30 days
+              </label>
+              <button
+                type="button"
+                onClick={handleForgotPassword}
+                className="text-xs font-medium text-[#2B70FA] hover:text-[#2563EB] underline underline-offset-2"
+              >
+                Forgot password
+              </button>
+            </div>
+          )}
+
+          {error && (
+            <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-600">
+              {error}
+            </div>
+          )}
+          {message && (
+            <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-700">
+              {message}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full h-11 rounded-lg bg-[#2B70FA] hover:bg-[#2563EB] text-white text-sm font-semibold transition flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+            {mode === 'signin' ? 'Sign in' : 'Sign up'}
+          </button>
+        </form>
+
         <button
-          onClick={onBackToHome}
-          className="flex items-center gap-2.5 text-left group focus:outline-none cursor-pointer"
+          type="button"
+          onClick={handleGoogleSignIn}
+          disabled={oauthLoading}
+          className="mt-3 w-full h-11 rounded-lg bg-white border border-[#E2E8F0] hover:bg-slate-50 text-sm font-medium text-slate-700 transition flex items-center justify-center gap-2.5 disabled:opacity-60"
         >
-          <span className="w-2.5 h-2.5 rounded-[2px] bg-[#141414] inline-block group-hover:bg-blue-600 transition-colors" />
-          <span className="font-semibold tracking-tight text-[15px] text-[#141414]">
-            CipherLabs
-          </span>
+          {oauthLoading ? (
+            <Loader2 className="w-4 h-4 animate-spin text-slate-500" />
+          ) : (
+            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#EA4335" d="M12 5.04c1.66 0 3.15.57 4.32 1.69l3.24-3.24C17.6 1.66 15.05.6 12 .6 7.36.6 3.37 3.26 1.44 7.13l3.77 2.93C6.11 7.21 8.81 5.04 12 5.04z" />
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.45c-.28 1.48-1.12 2.74-2.39 3.59l3.67 2.85c2.15-1.98 3.76-4.9 3.76-8.47z" />
+              <path fill="#FBBC05" d="M5.21 14.94A7.14 7.14 0 0 1 4.82 12c0-1.02.18-2.01.49-2.94L1.54 6.13A11.38 11.38 0 0 0 .6 12c0 1.84.44 3.58 1.24 5.13l3.37-2.19z" />
+              <path fill="#34A853" d="M12 23.4c3.06 0 5.63-1.01 7.51-2.76l-3.67-2.85c-1.02.68-2.32 1.09-3.84 1.09-3.19 0-5.89-2.17-6.85-5.08L1.44 16.87C3.37 20.74 7.36 23.4 12 23.4z" />
+            </svg>
+          )}
+          Sign in with Google
         </button>
 
-        {onBackToHome && (
+        <p className="mt-7 text-center text-xs text-slate-500">
+          {mode === 'signin' ? "Don't have an account?" : 'Already have an account?'}{' '}
           <button
-            onClick={onBackToHome}
-            className="inline-flex items-center gap-1.5 text-xs font-medium px-3.5 py-1.5 rounded-full border border-neutral-300 text-neutral-700 hover:border-neutral-900 hover:text-[#141414] transition-colors cursor-pointer"
+            type="button"
+            onClick={() => {
+              setMode(mode === 'signin' ? 'signup' : 'signin');
+              setError(null);
+              setMessage(null);
+            }}
+            className="font-medium text-[#2B70FA] hover:text-[#2563EB] underline underline-offset-2"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Home
+            {mode === 'signin' ? 'Sign up' : 'Sign in'}
           </button>
-        )}
-      </header>
-
-      {/* Main Split Workspace */}
-      <main className="flex-1 grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Column: Engineering Specification & Brand Context */}
-        <div className="hidden lg:flex lg:col-span-5 bg-[#FAFAFA] border-r border-neutral-200/80 p-12 xl:p-16 flex-col justify-between">
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-blue-600 font-medium mb-6">
-              00 · WORKSPACE ACCESS
-            </p>
-            <h1 className="text-4xl xl:text-[42px] font-semibold tracking-[-0.03em] leading-[1.08] text-[#141414] mb-6">
-              Browser-native solvers for structural mechanics.
-            </h1>
-            <p className="text-[15px] leading-relaxed text-neutral-600 max-w-md">
-              Access hardware-accelerated 3D viewports, parametric CAD kernels, and automated IS
-              code compliance directly from your browser.
-            </p>
-          </div>
-
-          <div className="space-y-4">
-            <div className="p-5 rounded-xl bg-white border border-neutral-200/90">
-              <div className="flex items-center justify-between mb-2.5">
-                <Terminal className="w-4 h-4 text-blue-600" />
-                <span className="font-mono text-[10px] uppercase tracking-widest text-neutral-400">
-                  01 · SOLVERS
-                </span>
-              </div>
-              <h3 className="text-sm font-semibold text-[#141414] mb-1">
-                Deterministic Mechanics
-              </h3>
-              <p className="text-xs text-neutral-500 leading-relaxed">
-                Compiled Julia and C3D4 finite element kernels delivering sub-second structural
-                stress responses.
-              </p>
-            </div>
-
-            <div className="p-5 rounded-xl bg-white border border-neutral-200/90">
-              <div className="flex items-center justify-between mb-2.5">
-                <ShieldCheck className="w-4 h-4 text-blue-600" />
-                <span className="font-mono text-[10px] uppercase tracking-widest text-neutral-400">
-                  02 · COMPLIANCE
-                </span>
-              </div>
-              <h3 className="text-sm font-semibold text-[#141414] mb-1">
-                Indian Standard Native
-              </h3>
-              <p className="text-xs text-neutral-500 leading-relaxed">
-                Calibrated natively around IS 800, IS 808, IS 456, IS 2386, and IS 10262
-                specifications.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: Google OAuth Only */}
-        <div className="lg:col-span-7 flex items-center justify-center p-6 sm:p-12">
-          <div className="w-full max-w-[400px]">
-            <div className="mb-8">
-              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-blue-600 font-medium mb-2">
-                AUTHENTICATE SESSION
-              </p>
-              <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.02em] text-[#141414]">
-                Continue to CipherLabs.
-              </h2>
-              <p className="text-sm text-neutral-500 mt-2 leading-relaxed">
-                Sign in or provision your engineering workspace using your Google account.
-              </p>
-            </div>
-
-            {error && (
-              <div className="mb-6 p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs text-red-700">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <button
-              type="button"
-              disabled={loading}
-              onClick={handleGoogleSignIn}
-              className="w-full py-3.5 px-6 rounded-full bg-[#141414] text-white text-xs font-medium tracking-wide hover:bg-neutral-800 transition-all flex items-center justify-center gap-3 disabled:opacity-60 cursor-pointer shadow-xs"
-            >
-              {loading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <>
-                  <svg className="w-4 h-4" viewBox="0 0 24 24">
-                    <path
-                      fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
-                    />
-                  </svg>
-                  <span>Continue with Google</span>
-                </>
-              )}
-            </button>
-
-            <p className="mt-6 font-mono text-[10px] uppercase tracking-wider text-neutral-400 text-center">
-              SINGLE SIGN-ON · SUPABASE OAUTH 2.0
-            </p>
-          </div>
-        </div>
-      </main>
+        </p>
+      </div>
     </div>
   );
-};
+}
+
+export default AuthPage;

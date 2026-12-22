@@ -153,7 +153,7 @@ def deleteProj(projectID: UUID, userID: str):
 
 
 # GET ALL PROJECTS OF A USER
-@Router.get("getAll/{userID}")
+@Router.get("/getAll/{userID}")
 def getUserProjects(userID: UUID):
 
     try:
