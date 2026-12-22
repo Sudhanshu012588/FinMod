@@ -28,7 +28,8 @@ interface TopRibbonProps {
   onRedo: () => void;
   onMesh: () => void;
   onSolve: () => void;
-  busyAction: 'mesh' | 'solve' | null;
+  Save:()=>void;
+  busyAction: 'mesh' | 'solve' |'save' | null;
 }
 
 const TOOLS: { id: ActiveTool; label: string; icon: typeof MousePointer2 }[] = [
@@ -55,6 +56,7 @@ export function TopRibbon({
   onRedo,
   onMesh,
   onSolve,
+  Save,
   busyAction,
 }: TopRibbonProps) {
   return (
@@ -132,6 +134,14 @@ export function TopRibbon({
 
       {/* Right: Mesh & Solve */}
       <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={Save}
+          disabled={busyAction !== null}
+          className="h-8 px-3 rounded-md border border-[#E2E8F0] bg-white hover:bg-slate-50 text-xs font-medium text-slate-800 inline-flex items-center gap-1.5 disabled:opacity-50"
+        >
+          Save
+        </button>
         <button
           type="button"
           onClick={onMesh}

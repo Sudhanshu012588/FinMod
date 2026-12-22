@@ -66,9 +66,11 @@ def apply_loads(
                         f"Nearest distance: {nearest_distance}"
                     )
 
-            loads.add_point_load(
-                load.location.x,
-                load.location.y,
+            if nearest_node is None:
+                raise ValueError(f"No mesh nodes available for point load {load.id}.")
+
+            loads.add_nodal_load(
+                nearest_node,
                 load.fx,
                 load.fy
             )

@@ -5,6 +5,14 @@ from app.Schemas.Project_Controllers_schemas import (
 )
 from app.DB.supabase import supabase
 from uuid import UUID
+from datetime import datetime, timezone
+from app.Schemas.Project_Controllers_schemas import (
+    createReq,
+    renameReq,
+    saveProjectReq
+)
+from app.DB.mongo import projects_collection  # Replace with your actual MongoDB collection import
+
 
 Router = APIRouter(
     prefix="/api/project",
@@ -172,3 +180,91 @@ def getUserProjects(userID: UUID):
 
     except Exception as e:
         raise HTTPException(500, detail=str(e))
+
+@Router.get("/get/{projectID}")
+def getProj(projectID: UUID, userID: UUID):
+    try:
+        # 1. Verify project exists and belongs to the user in Supabase
+        project = (
+            supabase.table("projects")
+            .select("project_id, project_name")
+            .eq("project_id", str(projectID))
+            .eq("creator_id", str(userID))
+            .maybe_single()
+            .execute()
+        )
+
+        if not project or not project.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Project not found or you don't have permission"
+            )
+
+        # 2. Fetch saved geometry/model from MongoDB (exclude Mongo's _id)
+        doc = projects_collection.find_one(
+            {"project_id": str(projectID)},
+            {"_id": 0}
+        )
+
+        return {
+            "project_name": project.data["project_name"],
+            "model": doc  # None if the user hasn't saved yet
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# SAVE PROJECT DATA TO MONGODB
+@Router.post("/save")
+def saveProj(req: saveProjectReq):
+
+    try:
+        # 1. Verify project exists and belongs to the user in Supabase
+        project = (
+            supabase.table("projects")
+            .select("project_id")
+            .eq("project_id", str(req.projectID))
+            .eq("creator_id", str(req.userID))
+            .maybe_single()
+            .execute()
+        )
+
+        if not project or not project.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Project not found or you don't have permission"
+            )
+
+        # 2. Prepare the document for MongoDB
+        project_data = {
+            "project_id": str(req.projectID),
+            "user_id": str(req.userID),
+            "geometry": req.geometry.model_dump(),
+            "material": req.material.model_dump(),
+            "meshing": req.meshing.model_dump(),
+            "supports": [s.model_dump() for s in req.supports],
+            "loads": [l.model_dump() for l in req.loads],
+            "body_acceleration": req.body_acceleration.model_dump(),
+            "updated_at": datetime.now(timezone.utc)
+        }
+
+        # 3. Upsert into MongoDB (updates if exists, inserts if new)
+        result = projects_collection.update_one(
+            {"project_id": str(req.projectID)},
+            {"$set": project_data},
+            upsert=True
+        )
+
+        return {
+            "message": "Project saved successfully",
+            "project_id": str(req.projectID),
+            "upserted": result.upserted_id is not None
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

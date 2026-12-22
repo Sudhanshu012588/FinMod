@@ -6,6 +6,7 @@ import {
   generateMesh,
   renameProject,
   solveModel,
+  SaveModel,
 } from './finmodApi';
 import type {
   ActiveTool,
@@ -25,7 +26,9 @@ import { LeftExplorer } from './components/LeftExplorer';
 import { RightInspector } from './components/RightInspector';
 import { CadCanvas } from './components/CadCanvas';
 import { StatusBar } from './components/StatusBar';
-
+import {
+  loadModel,
+} from './finmodApi.ts';
 export function FinMod() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
@@ -47,7 +50,7 @@ export function FinMod() {
   const [cursor, setCursor] = useState<Point2D>({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(40);
   const [backendOnline, setBackendOnline] = useState(false);
-  const [busyAction, setBusyAction] = useState<'mesh' | 'solve' | null>(null);
+  const [busyAction, setBusyAction] = useState<'mesh' |'save'| 'solve' | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [outerLoop, setOuterLoop] = useState<Point2D[]>([]);
@@ -65,6 +68,97 @@ export function FinMod() {
   useEffect(() => {
     checkBackendHealth().then(setBackendOnline);
   }, []);
+
+  useEffect(() => {
+    if (!projectId || !user?.id) return;
+
+    let cancelled = false;
+
+    const hydrateProject = async () => {
+      try {
+        const res = await loadModel(projectId, user.id);
+        if (cancelled) return;
+
+        // Also update the project name if user refreshed or opened the URL directly
+        if (res?.project_name) {
+          setProjectName(res.project_name);
+        }
+
+        const data = res?.model;
+        if (!data) return; // Brand-new project with nothing saved yet
+
+        // 1. Outer Boundary Loop
+        const outer = data.geometry?.boundary_loops?.find((l: any) => !l.is_hole);
+        if (outer?.vertices?.length) {
+          setOuterLoop(outer.vertices.map((v: any) => ({ x: v.x, y: v.y })));
+        }
+
+        // 2. Holes (circular + polygonal)
+        const loadedHoles: Hole2D[] = [];
+        for (const ch of data.geometry?.circular_holes || []) {
+          loadedHoles.push({
+            id: `hole_${ch.id ?? Date.now()}`,
+            type: 'circle',
+            center: { x: ch.center.x, y: ch.center.y },
+            radius: ch.radius,
+          });
+        }
+        for (const l of data.geometry?.boundary_loops || []) {
+          if (l.is_hole && l.vertices?.length) {
+            loadedHoles.push({
+              id: `hole_${l.id ?? Date.now()}`,
+              type: 'polygon',
+              points: l.vertices.map((v: any) => ({ x: v.x, y: v.y })),
+            });
+          }
+        }
+        if (loadedHoles.length) setHoles(loadedHoles);
+
+        // 3. Supports
+        if (Array.isArray(data.supports)) {
+          setSupports(
+            data.supports.map((s: any, idx: number) => ({
+              id: `sup_${s.id ?? idx}`,
+              position: s.position ?? s.start ?? { x: 0, y: 0 },
+              dof: s.support_type || 'fixed',
+            }))
+          );
+        }
+
+        // 4. Loads
+        if (Array.isArray(data.loads)) {
+          setLoads(
+            data.loads.map((l: any, idx: number) => ({
+              id: `load_${l.id ?? idx}`,
+              position: l.location ?? l.position ?? l.start ?? { x: 0, y: 0 },
+              fx: l.fx ?? l.qx ?? 0,
+              fy: l.fy ?? l.qy ?? 0,
+            }))
+          );
+        }
+
+        // 5. Material & Mesh Size
+        if (data.material) {
+          setMaterial((prev) => ({
+            ...prev,
+            youngsModulus: data.material.young_modulus ?? prev.youngsModulus,
+            poissonsRatio: data.material.poisson_ratio ?? prev.poissonsRatio,
+            thickness: data.material.thickness ?? prev.thickness,
+            meshSize: data.meshing?.mesh_quality ?? prev.meshSize,
+          }));
+        }
+
+        notify('Project loaded.');
+      } catch (err: any) {
+        if (!cancelled) notify(err?.message || 'Failed to load saved project.');
+      }
+    };
+
+    hydrateProject();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, user?.id]);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -153,25 +247,55 @@ export function FinMod() {
       setBusyAction(null);
     }
   };
+  
+const handleSave = async () => {
+    if (!projectId) {
+      notify('Missing project ID.');
+      return;
+    }
+    if (!user?.id) {
+      notify('Missing user ID.');
+      return;
+    }
+    if (outerLoop.length < 3) {
+      notify('Draw a closed outer boundary before saving.');
+      return;
+    }
+    setBusyAction('save');
+    try {
+      const res = await SaveModel(projectId, user.id, payload());
+      console.log(res.message)
+      if (res?.message) {
+        notify(res.message);
+      } else {
+        notify('Project saved successfully.');
+      }
+    } catch (err: any) {
+      notify(err?.message || 'Save failed.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#F8F9FB]">
       <TopRibbon
-        projectName={projectName}
-        onProjectNameChange={handleRename}
-        onBack={() => navigate('/projects')}
-        activeTool={activeTool}
-        onSelectTool={setActiveTool}
-        units={units}
-        onToggleUnits={() => setUnits((u) => (u === 'm' ? 'mm' : 'm'))}
-        canUndo={false}
-        canRedo={false}
-        onUndo={() => {}}
-        onRedo={() => {}}
-        onMesh={handleMesh}
-        onSolve={handleSolve}
-        busyAction={busyAction}
-      />
+      projectName={projectName}
+      onProjectNameChange={handleRename}
+      onBack={() => navigate('/projects')}
+      activeTool={activeTool}
+      onSelectTool={setActiveTool}
+      units={units}
+      onToggleUnits={() => setUnits((u) => (u === 'm' ? 'mm' : 'm'))}
+      canUndo={false}
+      canRedo={false}
+      onUndo={() => {}}
+      onRedo={() => {}}
+      Save={handleSave}
+      onMesh={handleMesh}
+      onSolve={handleSolve}
+      busyAction={busyAction}
+    />
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <LeftExplorer

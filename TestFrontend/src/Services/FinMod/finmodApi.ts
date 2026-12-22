@@ -127,7 +127,7 @@ function buildAnalysisRequest(p: ModelPayload) {
     fy: Number(l.fy),
     qx: 0,
     qy: 0,
-    maximum_snap_distance: null,
+    maximum_snap_distance: Math.max(0.5, Number(p.material.meshSize) || 0.5),
   }));
 
   return {
@@ -177,6 +177,34 @@ export async function solveModel(_projectId: string, payload: ModelPayload) {
     headers: await authHeaders(),
     body: JSON.stringify(buildAnalysisRequest(payload)),
   });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+export async function loadModel(projectId: string, userId: string) {
+  const res = await fetch(
+    `${API_BASE}/api/project/get/${projectId}?userID=${encodeURIComponent(userId)}`,
+    {
+      method: 'GET',
+      headers: await authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+export async function SaveModel(projectId: string,userId: string,payload: ModelPayload) {
+  const res = await fetch(`${API_BASE}/api/project/save`, {
+    method: 'POST',
+    headers: {
+      ...(await authHeaders()),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      projectID: projectId,
+      userID: userId,
+      ...buildAnalysisRequest(payload),
+    }),
+  });
+
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
