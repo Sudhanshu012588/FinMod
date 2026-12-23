@@ -1,7 +1,7 @@
 import { supabase } from '../../lib/supabase';
 import type { ModelPayload, Point2D } from './finmodTypes';
 
-const API_BASE = import.meta.env.VITE_BACKEND_BASE_URI || 'http://127.0.0.1:8000';
+const API_BASE = import.meta.env.VITE_BACKEND_BASE_URI;
 
 async function authHeaders(): Promise<HeadersInit> {
   const { data } = await supabase.auth.getSession();
