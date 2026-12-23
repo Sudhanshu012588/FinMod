@@ -28,6 +28,7 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+
 function AuthGuardRoute() {
   const { session, loading } = useAuth();
   const [searchParams] = useSearchParams();
